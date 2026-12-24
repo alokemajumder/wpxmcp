@@ -403,7 +403,12 @@ export class WordPressClient {
       if (typeof data === "string" && /<html/i.test(data)) {
         hint = "The site returned HTML rather than JSON — usually a security plugin, a WAF challenge page, or a wrong REST prefix.";
       }
-      const failure = new WPError(stripTags(String(message)), res.status, code, url, method, data, hint);
+      // A companion-plugin route that is missing means the plugin is older than this server.
+      const helperNs = (this.site.helperNamespace ?? "wpxmcp/v1").replace(/^\/+|\/+$/g, "").toLowerCase();
+      const helperHint = code === "rest_no_route" && route.replace(/^\/+/, "").toLowerCase().startsWith(helperNs + "/")
+        ? "The wpxmcp companion plugin on this site is active but does not have this route — it is older than this server. Update wp-plugin/wpxmcp-helper on the site from this repo."
+        : undefined;
+      const failure = new WPError(stripTags(String(message)), res.status, code, url, method, data, helperHint ?? hint);
       failure.retryAfter = res.headers.get("retry-after");
       throw failure;
     }

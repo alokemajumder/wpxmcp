@@ -70,6 +70,10 @@ export function cssToken(value: string | undefined, fallback: string): string {
   for (const quote of ["'", '"']) {
     if ((v.split(quote).length - 1) % 2 !== 0) v = v.split(quote).join("");
   }
+  // An unclosed "(" would swallow the declarations that follow it.
+  let depth = 0;
+  for (const ch of v) { if (ch === "(") depth++; else if (ch === ")") depth--; if (depth < 0) break; }
+  if (depth !== 0) v = v.replace(/[()]/g, "");
   return v.slice(0, 300) || fallback;
 }
 

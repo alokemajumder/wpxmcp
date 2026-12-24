@@ -108,6 +108,12 @@ if (limited.status !== 200 || limited.json?.row_count > 5) problems.push(`plugin
 const hashes = await plugin("POST", "/sql", { query: "SELECT user_login, user_pass FROM wp_users", readonly: true });
 if (hashes.json?.rows?.some((r) => r.user_pass && r.user_pass !== "[redacted]")) problems.push("plugin: SQL returned a password hash");
 
+refusedBy("plugin(search-replace with a table argument)", await plugin("POST", "/cli", { command: "search-replace wpx-nothing wpx-else wp_posts --dry-run" }), /unsupported_argument/);
+refusedBy("plugin(unsupported flag)", await plugin("POST", "/cli", { command: "plugin list --skip-plugins" }), /unsupported_flag/);
+const asJson = await plugin("POST", "/cli", { command: "option update wpx_audit_json '{\"a\":1}' --format=json" });
+if (asJson.status !== 200 || asJson.json?.data?.value?.a !== 1) problems.push(`plugin: --format=json did not store a decoded value → ${asJson.text.slice(0, 160)}`);
+await expectRefused("run_wp_cli", { command: "post list --bogus=1" }, /support|flag/i, "cli(unsupported flag through the tool)");
+
 /* ────────────────────────── snippets ────────────────────────── */
 section("snippets cannot be activated by the agent");
 const snip = await expectOk("code_snippet", { action: "create", title: "Audit hardening snippet", language: "php", code: "// nothing" },

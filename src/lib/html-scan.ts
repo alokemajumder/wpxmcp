@@ -119,3 +119,27 @@ export function stripComments(html: string): string {
     from = close + 3;
   }
 }
+
+/** Drops whole elements whose content is not markup (script, style, textarea, template). */
+export function stripElements(html: string, names: string[]): string {
+  let out = html;
+  for (const name of names) {
+    const lower = asciiLower(out);
+    const open = `<${name}`;
+    const close = `</${name}`;
+    let result = "";
+    let from = 0;
+    for (;;) {
+      const start = lower.indexOf(open, from);
+      if (start === -1) { result += out.slice(from); break; }
+      result += out.slice(from, start);
+      const end = lower.indexOf(close, start + open.length);
+      if (end === -1) break; // unclosed: the rest is that element's content
+      const gt = lower.indexOf(">", end);
+      if (gt === -1) break;
+      from = gt + 1;
+    }
+    out = result;
+  }
+  return out;
+}

@@ -347,6 +347,7 @@ export function pluginControlTools(ctx: ToolContext): Array<ToolSpec<any>> {
       handler: async ({ site_id, plugin, option, changes, value, force_option, confirm_token }) => {
         const client = site(site_id);
         client.assertWritable("update_plugin_settings");
+        if (value === null) throw new Error("`value: null` cannot be stored as an option. Pass the value to write, or use `changes` to alter individual keys.");
         const ns = await requireHelper(client, "update_plugin_settings");
         if (changes !== undefined && value !== undefined) {
           return ok({ updated: false, reason: "Pass either `changes` (deep-merge) or `value` (replace), not both." }, "Nothing was written.");

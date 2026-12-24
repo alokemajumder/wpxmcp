@@ -58,7 +58,8 @@ await expectOk("list_block_patterns", { per_page: 3 });
 await expectOk("validate_theme_json", {}, (d) => typeof d.valid === "boolean" ? null : "no valid flag");
 await expectOk("check_accessibility", { url: "/" }, (d) => Array.isArray(d.issues) ? null : "no issues array");
 await expectRefused("check_accessibility", { url: OFFSITE }, /site|elsewhere|only/i, "check_accessibility(off-site)");
-await expectRefused("reset_template_customization", { id: "twentytwentyfive//index" }, /custom|theme|not/i, "reset_template_customization(theme-sourced)");
+const LIVE_THEME = (await call("list_themes", {})).json?.active_theme;
+await expectRefused("reset_template_customization", { id: `${LIVE_THEME}//index` }, /custom|theme|not/i, "reset_template_customization(theme-sourced)");
 
 /* ────────────────────────── SEO, CONTENT, FLEET ────────────────────────── */
 section("seo, content and fleet");

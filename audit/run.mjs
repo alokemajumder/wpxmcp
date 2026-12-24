@@ -131,7 +131,9 @@ await expectOk("activate_plugin", { plugin: "hello.php" });
 await expectOk("deactivate_plugin", { plugin: "hello.php" });
 await expectRefused("delete_plugin", { plugin: "hello.php" }, /confirm/, "delete_plugin(no confirm)");
 await expectOk("list_themes", {}, (d) => d.active_theme ? null : "no active theme");
-await expectOk("get_theme", { stylesheet: "twentytwentyfive" });
+// The active theme is read, not assumed: the suite runs on whatever the site uses.
+const LIVE_THEME = (await call("list_themes", {})).json?.active_theme;
+await expectOk("get_theme", { stylesheet: LIVE_THEME });
 
 /* ────────────────────────── APPEARANCE ────────────────────────── */
 section("appearance");
@@ -246,7 +248,7 @@ await expectOk("edit_theme_file", { theme: DRAFT, path: "inc/audit.php", edits: 
 await expectRefused("write_theme_file", { theme: DRAFT, path: "bad.php", content: "<?php function ( {" }, /syntax error/, "write(bad php)");
 await expectRefused("write_theme_file", { theme: DRAFT, path: "../../evil.php", content: "x" }, /traversal/, "write(traversal)");
 await expectRefused("write_theme_file", { theme: DRAFT, path: "x.sh", content: "x" }, /not permitted/, "write(bad ext)");
-await expectRefused("write_theme_file", { theme: "twentytwentyfive", path: "style.css", content: "x" }, /live theme/, "write(live theme)");
+await expectRefused("write_theme_file", { theme: LIVE_THEME, path: "style.css", content: "x" }, /live theme/, "write(live theme)");
 await expectOk("get_preview_url", { theme: DRAFT }, (d) => d.preview_url?.includes("wpxmcp_preview") ? null : "no token in URL");
 await expectRefused("delete_theme_file", { theme: DRAFT, path: "inc/audit.php" }, /confirm/, "delete_theme_file(no confirm)");
 await expectOk("delete_theme_file", { theme: DRAFT, path: "inc/audit.php", confirm: true });
@@ -267,7 +269,7 @@ await expectOk("list_skills", {}, (d) => d.count >= 9 ? null : `expected at leas
 await expectOk("load_skill", { query: "elementor page builder" }, (_, t) => /page builder/i.test(t) ? null : "wrong skill matched");
 await expectOk("load_skill", { name: "gutenberg" });
 await expectOk("load_skill", { query: "zzz nothing matches this at all" });
-await expectOk("save_skill", { name: "audit-skill", title: "Audit", description: "test", content: "# body" });
+await expectOk("save_skill", { name: "audit-skill", title: "Audit", description: "test", content: "# body", overwrite: true });
 await expectOk("load_skill", { name: "audit-skill" });
 await expectOk("delete_skill", { name: "audit-skill" }, (d) => d.deleted ? null : "not deleted");
 

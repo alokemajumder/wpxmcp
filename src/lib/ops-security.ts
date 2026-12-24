@@ -46,6 +46,12 @@ export function compareVersions(a: string, b: string): number {
   if (x.pre === y.pre) return 0;
   if (!x.pre) return 1;
   if (!y.pre) return -1;
+  // "beta10" sorts after "beta2": compare the word, then the number.
+  const part = (pre: string) => { const m = /^([a-z]*)[-._]?(\d*)/.exec(pre)!; return { word: m[1], n: m[2] === "" ? -1 : Number(m[2]) }; };
+  const p = part(x.pre);
+  const q = part(y.pre);
+  if (p.word !== q.word) return p.word < q.word ? -1 : 1;
+  if (p.n !== q.n) return p.n < q.n ? -1 : 1;
   return x.pre < y.pre ? -1 : 1;
 }
 

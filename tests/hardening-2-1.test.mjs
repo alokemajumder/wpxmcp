@@ -344,3 +344,59 @@ spam two &amp; three
   assert.equal(sent.get("title"), "New");
   assert.deepEqual(changed.map((c) => c.name).sort(), ["keep", "title"]);
 });
+
+/* ------------------------------ 2.1.1 ------------------------------ */
+
+test("the socket's own resolver refuses a private answer, so rebinding has no window", async () => {
+  const { guardedLookup } = await import("../dist/tools/media.js");
+  const lookup = (host, allowed = [], options = {}) => new Promise((resolve) => guardedLookup(allowed)(host, options, (err, address) => resolve({ err, address })));
+  const refused = await lookup("localhost");
+  assert.equal(refused.err?.code, "EPRIVATEADDRESS");
+  const allowed = await lookup("localhost", ["localhost"]);
+  assert.equal(allowed.err, null);
+  assert.ok(typeof allowed.address === "string");
+  const all = await lookup("localhost", ["localhost"], { all: true });
+  assert.ok(Array.isArray(all.address) && all.address[0].address);
+});
+
+test("theme colours: every CSS name, system colours, WordPress's preset slugs, honest rounding", async () => {
+  const { parseColor, resolveColorRef, presetSlug, contrastRatio, DYNAMIC_COLOR_KEYWORDS } = await import("../dist/lib/themedev-color.js");
+  const { paletteMap } = await import("../dist/lib/themedev-json.js");
+  for (const [name, hex] of [["hotpink", [255, 105, 180]], ["darkorange", [255, 140, 0]], ["lightblue", [173, 216, 230]], ["darkslategray", [47, 79, 79]], ["rebeccapurple", [102, 51, 153]]]) {
+    const c = parseColor(name);
+    assert.deepEqual([c.r, c.g, c.b], hex, name);
+  }
+  assert.ok(DYNAMIC_COLOR_KEYWORDS.has("canvas") && DYNAMIC_COLOR_KEYWORDS.has("linktext"));
+  assert.equal(parseColor("notacolour"), null);
+  assert.equal(presetSlug("accent2"), "accent-2");
+  assert.equal(presetSlug("myColor"), "my-color");
+  assert.equal(presetSlug("base"), "base");
+  const palette = paletteMap([{ slug: "accent2", color: "#ff0000", name: "A" }]);
+  assert.ok(resolveColorRef("var(--wp--preset--color--accent-2)", palette), "the variable WordPress emits resolves");
+  const grey = (v) => ({ r: v, g: v, b: v, a: 1 });
+  assert.equal(contrastRatio(grey(118), grey(255)), 4.54);
+  assert.equal(contrastRatio(grey(119), grey(255)), 4.47, "never rounded up past the threshold");
+});
+
+test("smaller parser fixes hold", async () => {
+  const { compareVersions, isLocalHost } = await import("../dist/lib/ops-security.js");
+  const { cssToken, phpPrefix } = await import("../dist/lib/theme-scaffold.js");
+  const { parseHead } = await import("../dist/lib/growth-seo.js");
+  const { extractLinks } = await import("../dist/lib/growth-links.js");
+  assert.equal(compareVersions("1.0.0-beta10", "1.0.0-beta2"), 1);
+  assert.equal(compareVersions("1.0.0-beta2", "1.0.0-rc1"), -1);
+  assert.equal(compareVersions("1.0.0-rc1", "1.0.0"), -1);
+  assert.equal(compareVersions("6.10", "6.9"), 1);
+  assert.equal(isLocalHost("10.example.com"), false);
+  assert.equal(isLocalHost("192.168.evil.com"), false);
+  assert.equal(isLocalHost("10.0.0.5"), true);
+  assert.equal(isLocalHost("site.test"), true);
+  assert.equal(cssToken("rgb(1 2 3", "x"), "rgb1 2 3");
+  assert.equal(cssToken("rgb(1 2 3)", "x"), "rgb(1 2 3)");
+  assert.equal(phpPrefix("wp"), "theme_wp");
+  const head = parseHead('<head><!-- <title>Old</title> --><title>Real</title><meta name="robots" content="index"><meta name="robots" content="noindex"></head>');
+  assert.equal(head.title, "Real");
+  assert.equal(head.robots.noindex ?? head.robots.index === false, true);
+  const links = extractLinks('<script>var a = "<a href=\\"/in-script\\">";</script><textarea><a href="/in-textarea">x</a></textarea><a href="/real">r</a>', "https://s.test/");
+  assert.deepEqual(links.map((l) => l.url), ["https://s.test/real"]);
+});

@@ -487,7 +487,7 @@ export function powerTools(ctx: ToolContext) {
       description: "Remove a registered field group. The stored values are left in place, so the data is not lost and the group can be re-registered to expose it again.",
       schema: {
         site_id: siteIdSchema,
-        group_key: z.string().describe("The group key to remove."),
+        group_key: z.string().regex(/^[a-z0-9_-]+$/, "Group keys are stored lower-case: letters, digits, hyphens and underscores only.").describe("The group key to remove, exactly as list_field_groups reports it."),
         confirm: z.boolean().optional().default(false).describe("Required."),
       },
       handler: async ({ site_id, group_key, confirm }) => {
