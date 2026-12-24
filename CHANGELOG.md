@@ -4,6 +4,31 @@ All notable changes to this project are documented here.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.1.1] — 2026-12-25
+
+The findings 2.1.0 documented rather than fixed.
+
+### Changed
+
+- **The WP-CLI emulation refuses what it does not implement.** An extra argument or an unsupported flag is an error, never ignored — `search-replace old new wp_posts` used to rewrite every table. `--format=json` on `option update`, `post meta update`, `user meta update` and `theme mod set` stores the decoded value, as in WP-CLI. A value containing spaces must be quoted.
+- **`save_skill` needs `overwrite: true`** to replace a saved skill or shadow a bundled playbook, since a saved skill is loaded by every later session.
+- `update_template` no longer requires `content`; a title or description can be changed alone.
+
+### Fixed — security
+
+- **DNS rebinding is closed on Node.** `create_media` by URL and `check_links` connect through a resolver that refuses private answers, so the address that is checked is the address that is connected to.
+- `admin_page` treats `nonce`, `pwd`, `credential` and bare `*_key` field names as sensitive and omits their values.
+
+### Fixed
+
+- A route missing from an older companion plugin now says "update the plugin" on every plugin-backed tool, rather than suggesting `discover_content_types`.
+- `list_menus` and `list_reusable_blocks` return everything instead of the first 100.
+- `validate_theme_json` knows every CSS named colour and the system colours; resolves preset variables the way WordPress names them (`accent2` → `--wp--preset--color--accent-2`), so contrast failures on such slugs are reported; accepts protocol-relative font URLs; and no longer rounds 4.4999 up to a pass.
+- `check_accessibility` checks text-highlight colours instead of reading the slug as "inline".
+- SEO checks ignore a commented-out `<title>` and combine multiple robots metas; link checks skip links inside `<script>`, `<style>`, `<textarea>` and `<template>`.
+- `security_audit` orders pre-release versions correctly (`beta10` after `beta2`).
+- `update_plugin_settings` rejects `value: null` before issuing a token; `delete_field_group` validates the key; stock-photo searches time out after 20 seconds; a scaffolded design token with an unbalanced `(` no longer swallows the declarations after it.
+
 ## [2.1.0] — 2026-12-25
 
 A production-hardening release, audited end to end against **WordPress 7.2** (PHP 7.4–8.6) — the core source, the 7.2 field guide and a live install. Three independent reviews (server core, tools, companion plugin) and a new live suite that attacks every guard from both sides. **Update the companion plugin together with the server.**

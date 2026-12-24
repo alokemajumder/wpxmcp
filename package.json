@@ -1,6 +1,6 @@
 {
   "name": "wpxmcp",
-  "version": "2.1.0",
+  "version": "2.1.1",
   "description": "MCP server for managing self-hosted WordPress sites — content, taxonomies, media, users, comments, plugins, themes, menus, widgets, design and SQL. Multi-site.",
   "type": "module",
   "bin": {

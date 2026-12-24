@@ -4,7 +4,7 @@ Tags: mcp, ai, rest-api, wp-cli, developer
 Requires at least: 6.0
 Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 2.1.0
+Stable tag: 2.1.1
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -79,6 +79,10 @@ Not accidentally. Theme edits go to a draft; publishing is a separate, explicitl
 Not accidentally. Settings writes and form submissions first return a preview and a confirmation token that must be sent back, the previous value is backed up, and the screens that install, delete or edit plugins and themes, create or delete users, export the site or run updates are refused.
 
 == Changelog ==
+
+= 2.1.1 =
+* WP-CLI: arguments and flags a command does not implement are refused instead of ignored, so "search-replace old new wp_posts" can no longer rewrite every table. --format=json on option update, post meta update, user meta update and theme mod set stores the decoded value.
+* Fix: purging one URL builds the address from the web root, so subdirectory installs are not doubled.
 
 = 2.1.0 =
 * Tested with WordPress 7.2 and PHP 7.4 to 8.6. Text domain is now wpxmcp-helper.

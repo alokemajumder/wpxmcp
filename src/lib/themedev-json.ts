@@ -3,8 +3,7 @@
  * functions over plain JSON, shared by the theme-developer tools and tests.
  */
 import {
-  AA_LARGE, AA_NORMAL, contrastRatio, isPlausibleCssColor, parseColor, resolveColorRef, toHex, type RGBA,
-} from "./themedev-color.js";
+  AA_LARGE, AA_NORMAL, contrastRatio, isPlausibleCssColor, parseColor, resolveColorRef, toHex, type RGBA, presetSlug } from "./themedev-color.js";
 
 type Json = unknown;
 const isObj = (v: unknown): v is Record<string, any> => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -89,7 +88,10 @@ export function jsonDiff(base: Json, override: Json, options: { reportRemoved?: 
 export function paletteMap(palette: unknown, into: Record<string, string> = {}): Record<string, string> {
   const add = (arr: unknown) => {
     if (!Array.isArray(arr)) return;
-    for (const p of arr) if (isObj(p) && typeof p.slug === "string" && typeof p.color === "string") into[p.slug.toLowerCase()] = p.color;
+    for (const p of arr) if (isObj(p) && typeof p.slug === "string" && typeof p.color === "string") {
+      into[p.slug.toLowerCase()] = p.color;
+      into[presetSlug(p.slug)] = p.color; // the name WordPress actually emits
+    }
   };
   if (Array.isArray(palette)) add(palette);
   else if (isObj(palette)) for (const origin of ["default", "blocks", "theme", "custom"]) add(palette[origin]);
@@ -305,7 +307,7 @@ function lintFontFamily(item: any, itemPath: string, add: (kind: "errors" | "war
       add("errors", { path: joinPath(facePath, "src"), rule: "font-face-missing-src", message: `fontFace for "${item.name ?? item.slug}" has no src, so no @font-face rule is emitted and the browser falls back to another font.` });
     } else {
       for (const s of list as string[]) {
-        if (/^\.?\//.test(s) || (!/^(file:\.\/|https?:|data:|\/\/)/.test(s) && !s.startsWith("file:"))) {
+        if (/^\.?\/(?!\/)/.test(s) || (!/^(file:\.\/|https?:|data:|\/\/)/.test(s) && !s.startsWith("file:"))) {
           add("warnings", { path: joinPath(facePath, "src"), rule: "font-face-src-format", message: `Font src "${s}" should be "file:./assets/fonts/…" (relative to the theme) or an absolute URL; a bare path resolves against the page URL and 404s.` });
         } else if (s.startsWith("file:") && !s.startsWith("file:./")) {
           add("warnings", { path: joinPath(facePath, "src"), rule: "font-face-src-format", message: `Font src "${s}" should start with "file:./".` });

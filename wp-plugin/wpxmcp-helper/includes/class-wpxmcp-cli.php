@@ -115,6 +115,45 @@ class WPXMCP_CLI {
 		$remainder = trim( substr( $input, strlen( $matched ) ) );
 		list( $args, $flags ) = self::parse_args( $remainder );
 
+		// Anything this emulation does not implement is refused, never ignored:
+		// "search-replace a b wp_posts" must not quietly rewrite every table.
+		list( $max_args, $known_flags ) = self::signature( $matched );
+		if ( count( $args ) > $max_args ) {
+			return new WP_Error(
+				'wpxmcp_unsupported_argument',
+				sprintf( '"%1$s" takes at most %2$d argument(s) here; %3$d were given. Extra arguments are not supported by this emulation — quote a value that contains spaces.', $matched, $max_args, count( $args ) ),
+				array( 'status' => 400 )
+			);
+		}
+		$unknown = array_diff( array_keys( $flags ), $known_flags, array( 'format' ) );
+		if ( $unknown ) {
+			return new WP_Error(
+				'wpxmcp_unsupported_flag',
+				sprintf( '"%1$s" does not support --%2$s here. Supported flags: %3$s.', $matched, implode( ', --', array_map( 'sanitize_key', $unknown ) ), $known_flags ? '--' . implode( ', --', $known_flags ) : 'none' ),
+				array( 'status' => 400 )
+			);
+		}
+		if ( isset( $flags['format'] ) ) {
+			$value_commands = array( 'option update' => 1, 'post meta update' => 2, 'user meta update' => 2, 'theme mod set' => 1 );
+			if ( isset( $value_commands[ $matched ] ) ) {
+				// As in WP-CLI, --format=json on a write describes the value being stored.
+				$index = $value_commands[ $matched ];
+				if ( 'json' === $flags['format'] && isset( $args[ $index ] ) ) {
+					$decoded = json_decode( $args[ $index ], true );
+					if ( null === $decoded && 'null' !== strtolower( trim( $args[ $index ] ) ) ) {
+						return new WP_Error( 'wpxmcp_invalid_json', 'The value is not valid JSON, so nothing was written.', array( 'status' => 400 ) );
+					}
+					$args[ $index ] = $decoded;
+				} elseif ( 'json' !== $flags['format'] && 'plaintext' !== $flags['format'] ) {
+					return new WP_Error( 'wpxmcp_unsupported_flag', sprintf( '"%s" accepts --format=json or --format=plaintext only.', $matched ), array( 'status' => 400 ) );
+				}
+			} elseif ( in_array( $flags['format'], array( 'json', 'table', 'csv', 'count', 'ids' ), true ) ) {
+				$format = $flags['format'];
+			} else {
+				return new WP_Error( 'wpxmcp_unsupported_flag', 'Supported output formats: json, table, csv, count, ids.', array( 'status' => 400 ) );
+			}
+		}
+
 		$handler = array( __CLASS__, $commands[ $matched ] );
 		if ( ! is_callable( $handler ) ) {
 			return new WP_Error( 'wpxmcp_not_implemented', sprintf( '"%s" is allowlisted but not implemented.', $matched ), array( 'status' => 501 ) );
@@ -149,6 +188,32 @@ class WPXMCP_CLI {
 			'data'      => $result,
 			'stdout'    => self::format_output( $result, $format ),
 		);
+	}
+
+	/**
+	 * What each command accepts: the most positional arguments, and its flags.
+	 *
+	 * @param string $command Matched command.
+	 * @return array{0:int,1:string[]}
+	 */
+	private static function signature( $command ) {
+		$flags = array(
+			'option list'    => array( 'search', 'limit' ),
+			'plugin list'    => array( 'status' ),
+			'plugin install' => array( 'activate' ),
+			'post list'      => array( 'post_type', 'post_status', 'posts_per_page', 's' ),
+			'search-replace' => array( 'dry-run' ),
+			'user list'      => array( 'number', 'role' ),
+		);
+		$three = array( 'post meta update', 'user meta update' );
+		$two   = array( 'option update', 'post meta get', 'post meta delete', 'search-replace', 'theme mod set', 'user meta get', 'user add-role', 'user remove-role' );
+		$one   = array(
+			'cron event run', 'option get', 'option delete', 'plugin get', 'plugin activate', 'plugin deactivate', 'plugin install',
+			'plugin update', 'plugin delete', 'post meta list', 'theme get', 'theme activate', 'theme install', 'theme update',
+			'theme mod get', 'transient delete', 'transient get', 'user get', 'menu item list', 'widget list',
+		);
+		$max = in_array( $command, $three, true ) ? 3 : ( in_array( $command, $two, true ) ? 2 : ( in_array( $command, $one, true ) ? 1 : 0 ) );
+		return array( $max, isset( $flags[ $command ] ) ? $flags[ $command ] : array() );
 	}
 
 	/**

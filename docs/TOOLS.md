@@ -8,7 +8,7 @@
 | --- | --- |
 | 🔌 | Needs the [companion plugin](COMPANION_PLUGIN.md) — 37 tools. Core WordPress has no REST route for what they do |
 | ➕ | Works on stock WordPress, returns more with the companion plugin — 11 tools |
-| ⚠️ | Destructive: previews first and needs a `confirm_token` or explicit confirmation — 21 tools |
+| ⚠️ | Destructive: previews first and needs a `confirm_token` or explicit confirmation — 22 tools |
 | 👁 | Read-only |
 
 113 of 150 tools work against a stock WordPress install with nothing added.
@@ -24,7 +24,7 @@ Load one before substantive work — they encode what the API alone does not tel
 | `load_skill` | 👁 | Load the playbook for the task at hand — a focused guide covering how to do this particular kind of WordPress work correctly, including the traps that are not obvious from the API. |
 | `list_skills` | 👁 | List every available playbook — the bundled ones and any you have saved. |
 | `save_skill` |  | Save a playbook so future sessions follow the same conventions — your site's structure, a client's tone of voice, a deployment routine, the fields a particular theme expects. |
-| `delete_skill` |  | Delete one of your saved playbooks. |
+| `delete_skill` | ⚠️ | Delete one of your saved playbooks. |
 
 ---
 

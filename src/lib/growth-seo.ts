@@ -1,4 +1,4 @@
-import { findTags, findElements } from "./html-scan.js";
+import { findTags, findElements, stripComments } from "./html-scan.js";
 /**
  * Pure SEO helpers for growth.ts: plugin detection, head parsing, and the
  * per-plugin mapping between normalized fields and stored meta keys.
@@ -130,7 +130,8 @@ export function schemaTypesFrom(values: unknown[]): string[] {
 export function parseHead(html: string): NormalizedSeo {
   const doc = String(html ?? "");
   const headEnd = doc.search(/<\/head\s*>/i);
-  const head = headEnd > 0 ? doc.slice(0, headEnd) : doc;
+  // Comments are dropped first: a commented-out <title> or <meta> is not the page's.
+  const head = stripComments(headEnd > 0 ? doc.slice(0, headEnd) : doc);
   const headLower = head.toLowerCase();
   const metas = findTags(head, "meta", headLower).map((t) => parseAttributes(t.tag));
   const links = findTags(head, "link", headLower).map((t) => parseAttributes(t.tag));
@@ -139,7 +140,9 @@ export function parseHead(html: string): NormalizedSeo {
   const titleEl = findElements(head, "title", headLower, 2000)[0];
   const titleMatch = titleEl ? [titleEl.inner, titleEl.inner] : null;
   const canonical = links.find((a) => (a.rel ?? "").toLowerCase().split(/\s+/).includes("canonical"))?.href ?? null;
-  const robotsRaw = byName("robots");
+  // Several robots metas combine; the most restrictive directive wins in every search engine.
+  const robotsAll = metas.filter((a) => (a.name ?? "").toLowerCase() === "robots").map((a) => a.content ?? "").filter(Boolean);
+  const robotsRaw = robotsAll.length ? robotsAll.join(", ") : null;
 
   // JSON-LD can sit in the body too (some themes print it in the footer).
   const jsonLd: unknown[] = [];

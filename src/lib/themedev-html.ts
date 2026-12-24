@@ -476,7 +476,7 @@ function presetClass(el: HtmlElement, kind: "text" | "background"): string | und
     } else {
       if (c.endsWith("-background-color") || c.endsWith("-border-color")) continue;
       const m = /^has-([a-z0-9-]+)-color$/.exec(c);
-      if (m && m[1] !== "text" && m[1] !== "link") return m[1];
+      if (m && m[1] !== "text" && m[1] !== "link" && m[1] !== "inline") return m[1];
     }
   }
   return undefined;

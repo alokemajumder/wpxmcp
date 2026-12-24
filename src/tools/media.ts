@@ -158,6 +158,49 @@ function hasExtension(name: string): boolean {
   return /\.[a-z0-9]{1,5}$/i.test(name);
 }
 
+/**
+ * A DNS lookup that refuses private answers, for use as the socket's own
+ * resolver. Checking a name and then fetching it resolves twice, and a name
+ * that changes its answer in between (DNS rebinding) would slip through; here
+ * the address that was checked is the address that is connected to.
+ */
+export function guardedLookup(allowedHosts: string[] = []) {
+  return (hostname: string, options: any, callback: (err: Error | null, address?: any, family?: number) => void) => {
+    const opts = typeof options === "function" ? {} : options ?? {};
+    const cb = typeof options === "function" ? options : callback;
+    import("node:dns").then((dns) => {
+      dns.lookup(hostname, { ...opts, all: true }, (err, addresses) => {
+        if (err) return cb(err);
+        const list = addresses as unknown as Array<{ address: string; family: number }>;
+        const internal = allowedHosts.includes(hostname.toLowerCase()) ? undefined : list.find((a) => isPrivateAddress(a.address));
+        if (internal) {
+          return cb(Object.assign(new Error(`"${hostname}" resolves to ${internal.address}, a private or loopback address.`), { code: "EPRIVATEADDRESS" }));
+        }
+        if (!list.length) return cb(Object.assign(new Error(`"${hostname}" did not resolve.`), { code: "ENOTFOUND" }));
+        if (opts.all) cb(null, list);
+        else cb(null, list[0].address, list[0].family);
+      });
+    }, cb);
+  };
+}
+
+const guardedAgents = new Map<string, unknown>();
+
+/** Node only: a fetch dispatcher whose connections go through guardedLookup. */
+export async function publicOnlyDispatcher(allowedHosts: string[] = []): Promise<unknown | undefined> {
+  if (platform().kind !== "node") return undefined;
+  const key = allowedHosts.map((h) => h.toLowerCase()).sort().join(",");
+  if (!guardedAgents.has(key)) {
+    try {
+      const { Agent } = await import("undici");
+      guardedAgents.set(key, new Agent({ connect: { lookup: guardedLookup(allowedHosts.map((h) => h.toLowerCase())) as any } }));
+    } catch {
+      guardedAgents.set(key, undefined);
+    }
+  }
+  return guardedAgents.get(key);
+}
+
 async function fetchRemote(rawUrl: string, timeoutMs: number, siteHost: string): Promise<{ data: Uint8Array; filename: string; contentType: string }> {
   const allowPrivate = platform().env.WPX_ALLOW_PRIVATE_URLS === "true";
   const allowed = allowPrivate ? [] : [siteHost.toLowerCase()];
@@ -169,12 +212,15 @@ async function fetchRemote(rawUrl: string, timeoutMs: number, siteHost: string):
   try {
     let current = check(rawUrl);
     let res: Response | undefined;
+    const dispatcher = allowPrivate ? undefined : await publicOnlyDispatcher(allowed);
     for (let hop = 0; ; hop++) {
       if (!allowPrivate) await assertResolvesPublic(current, allowed);
       try {
-        res = await fetch(current.toString(), { signal: controller.signal, redirect: "manual", headers: { "User-Agent": "wpxmcp/2.1" } });
+        // @ts-expect-error undici-specific option, honoured by Node's global fetch
+        res = await fetch(current.toString(), { signal: controller.signal, redirect: "manual", headers: { "User-Agent": "wpxmcp/2.1" }, dispatcher });
       } catch (e: any) {
         if (e?.name === "AbortError") throw new Error(`Downloading "${rawUrl}" timed out after ${timeoutMs}ms.`);
+        if (e?.cause?.code === "EPRIVATEADDRESS") throw new Error(`Refusing to download from "${current.hostname}": ${e.cause.message} Only public URLs can be imported. Set WPX_ALLOW_PRIVATE_URLS=true on the MCP server if this is intentional.`);
         throw new Error(`Could not download "${current}": ${e?.message ?? e}. Check the URL is publicly reachable from the machine running this MCP server.`);
       }
       const location = res.status >= 300 && res.status < 400 ? res.headers.get("location") : null;
@@ -550,7 +596,7 @@ export function mediaTools(ctx: ToolContext) {
           url.searchParams.set("query", query);
           url.searchParams.set("per_page", String(per_page));
           if (orientation) url.searchParams.set("orientation", orientation);
-          const res = await fetch(url, { headers: { Authorization: `Client-ID ${unsplashKey}`, "Accept-Version": "v1" } });
+          const res = await fetch(url, { headers: { Authorization: `Client-ID ${unsplashKey}`, "Accept-Version": "v1" }, signal: AbortSignal.timeout(20_000) });
           if (!res.ok) throw new Error(`Unsplash returned HTTP ${res.status}: ${await res.text()}`);
           const json: any = await res.json();
           return ok({
@@ -574,7 +620,7 @@ export function mediaTools(ctx: ToolContext) {
         url.searchParams.set("query", query);
         url.searchParams.set("per_page", String(per_page));
         if (orientation) url.searchParams.set("orientation", orientation === "squarish" ? "square" : orientation);
-        const res = await fetch(url, { headers: { Authorization: pexelsKey! } });
+        const res = await fetch(url, { headers: { Authorization: pexelsKey! }, signal: AbortSignal.timeout(20_000) });
         if (!res.ok) throw new Error(`Pexels returned HTTP ${res.status}: ${await res.text()}`);
         const json: any = await res.json();
         return ok({

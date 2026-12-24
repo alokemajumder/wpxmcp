@@ -90,7 +90,7 @@ export function appearanceTools(ctx: ToolContext) {
       schema: { site_id: siteIdSchema },
       handler: async ({ site_id }) => {
         const client = site(site_id);
-        const res = await client.get<any[]>("/wp/v2/menus", { per_page: 100, context: "edit" });
+        const res = { data: await client.getAll<any>("/wp/v2/menus", { context: "edit" }, 1000) };
         const locations = await client.get<any>("/wp/v2/menu-locations").catch(() => ({ data: {} } as any));
         return ok({
           site: client.site.id,
@@ -545,7 +545,7 @@ export function appearanceTools(ctx: ToolContext) {
         site_id: siteIdSchema,
         id: z.string().describe("Template id, e.g. \"twentytwentyfour//single\"."),
         kind: z.enum(["template", "template_part"]).optional().default("template").describe("Whether the id names a template or a template part."),
-        content: z.string().describe("Full block markup for the template."),
+        content: z.string().optional().describe("Full block markup for the template. Omit to change only the title or description."),
         title: z.string().optional().describe("New template title."),
         description: z.string().optional().describe("New template description."),
       },
@@ -555,6 +555,7 @@ export function appearanceTools(ctx: ToolContext) {
         const route = kind === "template" ? "/wp/v2/templates" : "/wp/v2/template-parts";
         const body: Record<string, unknown> = {};
         for (const [k, v] of Object.entries(fields)) if (v !== undefined) body[k] = v;
+        if (Object.keys(body).length === 0) throw new Error("Nothing to update — supply `content`, `title` or `description`.");
         const res = await client.post<any>(`${route}/${routeId(id, "template id")}`, body);
         audit({ site: client.site.id, tool: "update_template", action: "update", target: id, outcome: "ok" });
         return ok({ updated: true, id: res.data.id, source: res.data.source },
@@ -676,7 +677,7 @@ export function appearanceTools(ctx: ToolContext) {
       schema: { site_id: siteIdSchema },
       handler: async ({ site_id }) => {
         const client = site(site_id);
-        const res = await client.get<any[]>("/wp/v2/blocks", { per_page: 100, context: "edit", status: "any" });
+        const res = { data: await client.getAll<any>("/wp/v2/blocks", { context: "edit", status: "any" }, 1000) };
         return ok({
           site: client.site.id, count: res.data.length,
           blocks: res.data.map((b: any) => ({

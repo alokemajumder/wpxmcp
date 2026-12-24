@@ -8,7 +8,7 @@ import { platform } from "../lib/platform.js";
 import { resolveUrl } from "../lib/content-utils.js";
 import { resolveType, routeFor } from "./content.js";
 import { resolveSiteUrl, isSameSite } from "./site.js";
-import { checkDownloadUrl, assertResolvesPublic } from "./media.js";
+import { checkDownloadUrl, assertResolvesPublic, publicOnlyDispatcher } from "./media.js";
 import { readCapped } from "../lib/http-utils.js";
 import {
   SEO_META_KEYS, SEO_PLUGINS, aioseoPostBody, buildSeoMetaWrite, compareSeo, detectSeoPlugin, metaKeysFor, normalizeYoastHead,
@@ -101,19 +101,21 @@ async function checkLink(url: string, env: { siteUrl: string; siteHeaders?: Reco
     const internal = isInternalUrl(env.siteUrl, current);
     if (!internal && !env.allowPrivate) {
       try {
-        // The resolve check closes DNS rebinding: a public name pointing at an internal address.
+        // A public name pointing at an internal address; the dispatcher below pins the checked answer.
         await assertResolvesPublic(checkDownloadUrl(current));
       } catch {
         return { url, status: null, final_url: current, redirects, blocked: "private, loopback or local-network address — not checked", requests };
       }
     }
     const headers: Record<string, string> = { "User-Agent": UA, Accept: "*/*", ...(internal ? env.siteHeaders ?? {} : {}) };
+    const dispatcher = internal || env.allowPrivate ? undefined : await publicOnlyDispatcher();
     let res: Response | undefined;
     let lastError: any;
     for (const method of ["HEAD", "GET"] as const) {
       requests++;
       try {
-        res = await fetch(current, { method, headers, redirect: "manual", signal: AbortSignal.timeout(env.timeoutMs) });
+        // @ts-expect-error undici-specific option, honoured by Node's global fetch
+        res = await fetch(current, { method, headers, redirect: "manual", signal: AbortSignal.timeout(env.timeoutMs), dispatcher });
         await res.body?.cancel().catch(() => undefined);
         // Many servers mishandle HEAD (405, 403, even 404); confirm failures with GET.
         if (method === "HEAD" && res.status >= 400 && res.status !== 410) continue;

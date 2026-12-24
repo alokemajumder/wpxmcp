@@ -2,7 +2,7 @@
  * Pure helpers for growth.ts: link extraction, link graphs, robots.txt,
  * calendar maths, CSV and bounded concurrency. No I/O, Workers-safe.
  */
-import { findTags, tagAttrs, stripComments } from "./html-scan.js";
+import { findTags, tagAttrs, stripComments, stripElements } from "./html-scan.js";
 import { decodeHtml } from "./growth-seo.js";
 
 /* ------------------------------------------------------------------ *
@@ -55,7 +55,7 @@ export function extractLinks(html: string, base: string, opts: { images?: boolea
     seen.add(key);
     out.push({ url: url.toString(), kind });
   };
-  const source = stripComments(String(html ?? ""));
+  const source = stripElements(stripComments(String(html ?? "")), ["script", "style", "textarea", "template"]);
   const lower = source.toLowerCase();
   const tags = [
     ...findTags(source, "a", lower).map((t) => ({ ...t, kind: "a" as const })),

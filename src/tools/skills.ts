@@ -75,9 +75,18 @@ export function skillTools(_ctx: ToolContext) {
         title: z.string().describe("Human-readable title."),
         description: z.string().describe("One line on when this skill applies — this is what load_skill matches against."),
         keywords: z.array(z.string()).optional().describe("Terms that should trigger this skill, e.g. [\"acme\", \"blog post\", \"tone\"]."),
+        overwrite: z.boolean().optional().default(false).describe("Required to replace a saved skill, or to shadow a bundled playbook of the same name."),
         content: z.string().describe("The playbook itself, in Markdown. Write it for an agent: concrete steps, exact tool names, and the mistakes to avoid."),
       },
-      handler: async ({ name, title, description, keywords, content }) => {
+      handler: async ({ name, title, description, keywords, content, overwrite }) => {
+        // A saved skill is loaded by every later session, so replacing one — above
+        // all a bundled playbook — must be deliberate, never a side effect.
+        const existing = readSkill(name);
+        if (existing && !overwrite) {
+          throw new Error(existing.source === "bundled"
+            ? `"${name}" is a bundled playbook. Saving under this name would replace it in every future session. Choose another name, or pass overwrite: true if that is really intended.`
+            : `A saved skill named "${name}" already exists. Pass overwrite: true to replace it.`);
+        }
         // Front matter is line-based: a newline in a header field would corrupt the file.
         const oneLine = (v: string) => v.replace(/\s*[\r\n]+\s*/g, " ").trim();
         const file = saveSkill(name, content, {
@@ -92,6 +101,7 @@ export function skillTools(_ctx: ToolContext) {
     defineTool({
       name: "delete_skill",
       title: "Delete a saved playbook",
+      destructive: true,
       description: "Delete one of your saved playbooks. Bundled playbooks cannot be deleted, but a saved skill of the same name will override one.",
       schema: { name: z.string().describe("Name of the saved skill to delete.") },
       handler: async ({ name }) => {
