@@ -15,6 +15,24 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 - `find_content_by_url` (and `get_content_summary`) no longer resolve an ambiguous URL to the wrong item: when several pages share a slug under different parents, or several search results end in the same slug, only an exact permalink match is accepted — otherwise the URL is reported unresolved rather than guessed. A write (`update: true`) can no longer land on the wrong page.
 - `get_theme_mods`, `set_theme_mod` and `set_content_meta` are now marked as requiring the companion plugin (they always did); `docs/TOOLS.md` counts corrected to 110 stock / 40 companion.
+- `bulk_update_content` with an explicit empty `ids: []` now updates nothing, instead of falling through to a site-wide match-all.
+- SEO head and link extraction lower-case the markup with an ASCII-only fold, so a Turkish dotted `İ` (which expands to two code units under a locale fold) no longer shifts the offsets used to slice out tags.
+- `run_wp_cli` allows a shell metacharacter inside a quoted value (a literal like `"Tea & Cake"`), while still refusing unquoted metacharacters — now including any after a `--` separator.
+- `submit_admin_form` reports `submitted: false` when the POST returns an HTTP 4xx/5xx, instead of claiming success for a save that did not happen.
+
+### Fixed — security
+
+- **Executable, version-gated SQL comments (`/*! … */`, `/*M! … */`) are refused** by both the server's SQL inspector and the companion plugin, rather than spliced back in and re-lexed: a quote inside such a comment could desync the normalizer from MySQL's own parse. The same characters inside a string literal stay an ordinary value.
+- **REST routes carrying a control character or a `#` fragment are refused**, closing a desync between the route that was policy-checked and the one sent; a `_method` override is now also caught when smuggled through a `NUL`-suffixed key, and a `/batch/v1` body is inspected whether it is a list or the object form PHP accepts (it no longer fails open).
+- **Custom site headers** (Cloudflare Access tokens and the like) are withheld on an `http` hop of an `https` site in the profiler, accessibility check, admin-form fetch and internal link checker, so they are never sent in cleartext.
+- **Saved skills** cannot shadow a built-in playbook or escape the skills directory (`delete_skill` validates the name like `save_skill`, and the Node platform confines the path).
+- **`create_media`** no longer reads a document or archive (PDF, CSV, spreadsheet, zip…) from an arbitrary path when `WPX_UPLOAD_ROOTS` is unset; images, audio, video and fonts still upload from anywhere.
+- **`stripHtml` is linear**, removing a quadratic-backtracking denial-of-service on pathological markup.
+- **Creating or promoting an administrator** (`create_user`, `update_user`) previews and requires `confirm`, matching the `rest_api` path to `/wp/v2/users`.
+- **Plugin settings masking is not written back:** a settings object read with `reveal: false` and sent back to change one field no longer overwrites a secret with its own `••••` mask.
+- **`guard_protected_option`** no longer blanket-exempts every `wpxmcp_` option during a token-authenticated admin request — only the plugin's own bookkeeping is exempt, so a token-driven form POST cannot switch on `wpxmcp_snippets`.
+- **Stored PHP snippets do not run** while `DISALLOW_FILE_EDIT` or `DISALLOW_FILE_MODS` is set, closing the execution path for any that predate the constant.
+- **CI:** the publish workflow builds the exact release tag (not the default branch) on a manual re-publish, and the OIDC publish step is split into its own job that runs no dependency code.
 
 ### Documentation
 
