@@ -7,6 +7,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![MCP 2026-07-28](https://img.shields.io/badge/MCP-2026--07--28-black.svg)](https://modelcontextprotocol.io/specification/2026-07-28)
 [![WordPress 6.0–7.2](https://img.shields.io/badge/WordPress-6.0%E2%80%937.2-21759b.svg)](https://wordpress.org)
+[![wpxmcp MCP server](https://glama.ai/mcp/servers/alokemajumder/wpxmcp/badges/score.svg)](https://glama.ai/mcp/servers/alokemajumder/wpxmcp)
 
 **150 tools · 20 playbooks · stdio + remote · many sites, one server · MIT · no subscription, no usage cap**
 
@@ -191,6 +192,12 @@ claude mcp add wpxmcp -- node /absolute/path/to/wpxmcp/dist/index.js \
 ```
 
 Create the Application Password under **Users → Profile → Application Passwords**. WordPress only offers them over **HTTPS**, and some hosts **strip the `Authorization` header** — `test_site` detects both. **[Auth guide →](docs/WORDPRESS_AUTH.md)**
+
+---
+
+## Try it before installing
+
+wpxmcp is listed on **[Glama](https://glama.ai/mcp/servers/alokemajumder/wpxmcp)**, where you can browse every tool and its schema, see the server's quality score, and test it online with the MCP Inspector before deploying anything.
 
 ---
 
