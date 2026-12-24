@@ -209,6 +209,35 @@ test("file_path only reads media that is meant to be published", () => {
   }
 });
 
+test("documents and archives upload only from WPX_UPLOAD_ROOTS; media uploads from anywhere", () => {
+  const previous = process.env.WPX_UPLOAD_ROOTS;
+  delete process.env.WPX_UPLOAD_ROOTS;
+  try {
+    const home = os.homedir();
+    // With no roots set, a document/archive by guessable path is refused…
+    assert.throws(() => assertUploadable(path.join(home, "Documents", "taxes.pdf")), /WPX_UPLOAD_ROOTS/);
+    assert.throws(() => assertUploadable(path.join(home, "Documents", "passwords.csv")), /WPX_UPLOAD_ROOTS/);
+    assert.throws(() => assertUploadable(path.join(home, "archive.zip")), /WPX_UPLOAD_ROOTS/);
+    // …while ordinary media is allowed.
+    assert.doesNotThrow(() => assertUploadable(path.join(home, "Pictures", "photo.jpg")));
+    assert.doesNotThrow(() => assertUploadable(path.join(home, "fonts", "x.woff2")));
+  } finally {
+    if (previous === undefined) delete process.env.WPX_UPLOAD_ROOTS;
+    else process.env.WPX_UPLOAD_ROOTS = previous;
+  }
+});
+
+/* ------------------------------ skills ----------------------------- */
+
+test("a saved skill cannot shadow a built-in playbook or escape the skills directory", async () => {
+  // Both refusals fire before the filesystem is touched, so no WPX_HOME is needed.
+  const { saveSkill, deleteSkill } = await import("../dist/lib/skills.js");
+  assert.throws(() => saveSkill("accessibility", "x", {}), /built-in/, "a bundled name is protected");
+  assert.throws(() => saveSkill("../evil", "x", {}), /not a valid skill name/);
+  assert.throws(() => deleteSkill("../../victim/README"), /not a valid skill name/, "a traversal name never reaches the filesystem");
+  assert.throws(() => deleteSkill("a/b"), /not a valid skill name/);
+});
+
 /* ----------------------------- transport --------------------------- */
 
 test("the body cap holds when no Content-Length is declared", async () => {
