@@ -107,7 +107,7 @@ async function checkLink(url: string, env: { siteUrl: string; siteHeaders?: Reco
         return { url, status: null, final_url: current, redirects, blocked: "private, loopback or local-network address — not checked", requests };
       }
     }
-    const headers: Record<string, string> = { "User-Agent": UA, Accept: "*/*", ...(internal ? env.siteHeaders ?? {} : {}) };
+    const headers: Record<string, string> = { "User-Agent": UA, Accept: "*/*", ...(internal ? siteHeadersFor({ url: env.siteUrl, headers: env.siteHeaders }, current) : {}) };
     const dispatcher = internal || env.allowPrivate ? undefined : await publicOnlyDispatcher();
     let res: Response | undefined;
     let lastError: any;

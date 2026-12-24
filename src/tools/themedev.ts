@@ -10,7 +10,7 @@ import {
   type DiffEntry, type LintIssue,
 } from "../lib/themedev-json.js";
 import { checkAccessibility, A11Y_RULES, type A11yIssue } from "../lib/themedev-html.js";
-import { readCapped } from "../lib/http-utils.js";
+import { readCapped, siteHeadersFor } from "../lib/http-utils.js";
 
 /** Largest page check_accessibility will read. */
 const MAX_PAGE_BYTES = 5 * 1024 * 1024;
@@ -100,7 +100,7 @@ async function fetchSitePage(client: WordPressClient, url: string, previewToken?
   try {
     for (;;) {
       res = await fetch(current, {
-        headers: { "User-Agent": "wpxmcp/2.1 (accessibility check)", Accept: "text/html", ...(client.site.headers ?? {}) },
+        headers: { "User-Agent": "wpxmcp/2.1 (accessibility check)", Accept: "text/html", ...siteHeadersFor(client.site, current) },
         redirect: "manual",
         signal: AbortSignal.timeout(timeoutMs),
       });

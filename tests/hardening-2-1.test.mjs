@@ -102,6 +102,15 @@ test("rest_api refuses companion-plugin writes and confirms destructive ones", (
     assert.ok(restPolicy("POST", route, {}).confirm, route);
   }
   assert.ok(restPolicy("POST", "/batch/v1", { requests: [{ method: "DELETE", path: "/wp/v2/posts/1" }] }).confirm);
+
+  // A batch must not fail open: an object-shaped `requests` (which PHP decodes to
+  // a list), and a sensitive sub-path hidden behind a control character, are
+  // still caught rather than waved through with an empty policy.
+  assert.match(restPolicy("POST", "/batch/v1", { requests: { 0: { method: "POST", path: "/wpxmcp/v1/cli" } } }).refuse ?? "", /dedicated tool/);
+  assert.ok(restPolicy("POST", "/batch/v1", { requests: { 0: { method: "DELETE", path: "/wp/v2/posts/1" } } }).confirm, "object-shaped batch is inspected");
+  assert.ok(restPolicy("POST", "/batch/v1", { requests: "oops" }).confirm, "an uninspectable batch is confirmed, not waved through");
+  assert.ok(restPolicy("POST", "/batch/v1", { requests: [{ method: "POST", path: "/wp/v2/users\n" }] }).confirm, "a control char cannot hide a sensitive sub-path");
+  assert.ok(restPolicy("POST", "/wp/v2/users\t", {}).confirm, "a control char cannot hide a sensitive route");
 });
 
 /* ---------------------------- run_wp_cli --------------------------- */

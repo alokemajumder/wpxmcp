@@ -4,7 +4,7 @@ import { audit, issueConfirmation, consumeConfirmation, fingerprintOp } from "..
 import type { WordPressClient } from "../lib/client.js";
 import { protectedOptionReason } from "./power.js";
 import { resolveSiteUrl, isSameSite } from "./site.js";
-import { readCapped, requireHelper } from "../lib/http-utils.js";
+import { readCapped, requireHelper, siteHeadersFor } from "../lib/http-utils.js";
 import {
   parseAdminStructure, buildFormBody, stableFieldValues, closeMatches, VOLATILE_FIELDS, missingGroupOptions, looksIncomplete,
   type AdminForm, type AdminStructure,
@@ -98,7 +98,7 @@ async function tokenisedRequest(
   const headers: Record<string, string> = {
     "User-Agent": "wpxmcp/2.1 (admin)",
     Accept: "text/html,*/*;q=0.8",
-    ...(client.site.headers ?? {}),
+    ...siteHeadersFor(client.site, url),
   };
   if (method === "POST") headers["Content-Type"] = "application/x-www-form-urlencoded";
 
