@@ -1,6 +1,7 @@
 {
   "name": "wpxmcp",
   "version": "2.1.1",
+  "mcpName": "io.github.alokemajumder/wpxmcp",
   "description": "MCP server for managing self-hosted WordPress sites — content, taxonomies, media, users, comments, plugins, themes, menus, widgets, design and SQL. Multi-site.",
   "type": "module",
   "bin": {
@@ -30,7 +31,8 @@
     "prepublishOnly": "npm run build",
     "audit": "node audit/run.mjs && node audit/run2.mjs && node audit/run3.mjs && node audit/run4.mjs && node audit/run5.mjs",
     "audit:worker": "node audit/worker.mjs",
-    "docs:tools": "node scripts/gen-tools-doc.mjs"
+    "docs:tools": "node scripts/gen-tools-doc.mjs",
+    "mcpb:build": "node scripts/build-mcpb.mjs"
   },
   "keywords": [
     "mcp",

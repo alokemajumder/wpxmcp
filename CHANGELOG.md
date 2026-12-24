@@ -4,6 +4,13 @@ All notable changes to this project are documented here.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- An **MCP Bundle** (`wpxmcp-<version>.mcpb`) built by `npm run mcpb:build` and attached to each release, installable in desktop clients without cloning or building.
+- `server.json` and a `Publish to MCP Registry` workflow: on each release the bundle is built, attached, and the server is published to the official MCP Registry as `io.github.alokemajumder/wpxmcp` using GitHub OIDC (no stored token).
+
 ## [2.1.1] — 2026-12-25
 
 The findings 2.1.0 documented rather than fixed.

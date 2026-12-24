@@ -1,0 +1,26 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.alokemajumder/wpxmcp",
+  "title": "wpxmcp",
+  "description": "Manage self-hosted WordPress: content, SEO, security, profiling, plugins, themes, WP-CLI, SQL.",
+  "repository": {
+    "url": "https://github.com/alokemajumder/wpxmcp",
+    "source": "github"
+  },
+  "version": "2.1.1",
+  "packages": [
+    {
+      "registryType": "mcpb",
+      "identifier": "https://github.com/alokemajumder/wpxmcp/releases/download/v2.1.1/wpxmcp-2.1.1.mcpb",
+      "fileSha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "transport": {
+        "type": "stdio"
+      },
+      "environmentVariables": [
+        { "name": "WORDPRESS_URL", "description": "Address of the WordPress site, e.g. https://example.com", "isRequired": true },
+        { "name": "WORDPRESS_USERNAME", "description": "WordPress user the Application Password belongs to", "isRequired": true },
+        { "name": "WORDPRESS_APP_PASSWORD", "description": "Application Password from Users → Profile in wp-admin", "isRequired": true, "isSecret": true }
+      ]
+    }
+  ]
+}

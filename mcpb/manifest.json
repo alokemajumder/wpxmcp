@@ -1,0 +1,62 @@
+{
+  "manifest_version": "0.3",
+  "name": "wpxmcp",
+  "display_name": "wpxmcp — WordPress",
+  "version": "2.1.1",
+  "description": "Manage self-hosted WordPress sites: content, SEO, security audits, profiling, plugin settings, themes, WP-CLI and guarded SQL.",
+  "long_description": "An open-source MCP server that operates self-hosted WordPress sites the way an administrator would. 150 tools cover content, media, users and comments; SEO metadata across the major SEO plugins; security audits with known-vulnerability lookups; request profiling and error-log analysis; plugin settings and wp-admin screens; block themes, theme.json validation and accessibility checks; emulated WP-CLI and guarded SQL. Destructive operations preview first and need a single-use confirm token. Create an Application Password under Users → Profile in wp-admin and enter it below. To manage several sites, or to deploy remotely on Cloudflare Workers, see the repository.",
+  "author": {
+    "name": "Aloke Majumder",
+    "url": "https://github.com/alokemajumder"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/alokemajumder/wpxmcp"
+  },
+  "homepage": "https://github.com/alokemajumder/wpxmcp#readme",
+  "documentation": "https://github.com/alokemajumder/wpxmcp/tree/main/docs",
+  "support": "https://github.com/alokemajumder/wpxmcp/issues",
+  "license": "MIT",
+  "keywords": ["wordpress", "cms", "seo", "security", "wp-cli", "woocommerce", "themes"],
+  "server": {
+    "type": "node",
+    "entry_point": "dist/index.js",
+    "mcp_config": {
+      "command": "node",
+      "args": ["${__dirname}/dist/index.js"],
+      "env": {
+        "WORDPRESS_URL": "${user_config.wordpress_url}",
+        "WORDPRESS_USERNAME": "${user_config.wordpress_username}",
+        "WORDPRESS_APP_PASSWORD": "${user_config.wordpress_app_password}"
+      }
+    }
+  },
+  "tools_generated": true,
+  "user_config": {
+    "wordpress_url": {
+      "type": "string",
+      "title": "WordPress site URL",
+      "description": "The address of your site, e.g. https://example.com",
+      "required": true
+    },
+    "wordpress_username": {
+      "type": "string",
+      "title": "WordPress username",
+      "description": "The user the Application Password belongs to. An Administrator for full access, an Editor for content only.",
+      "required": true
+    },
+    "wordpress_app_password": {
+      "type": "string",
+      "title": "Application Password",
+      "description": "Created under Users → Profile → Application Passwords in wp-admin. Keep the spaces.",
+      "sensitive": true,
+      "required": true
+    }
+  },
+  "compatibility": {
+    "platforms": ["darwin", "win32", "linux"],
+    "runtimes": {
+      "node": ">=22.0.0"
+    }
+  }
+}

@@ -195,6 +195,12 @@ Create the Application Password under **Users → Profile → Application Passwo
 
 ---
 
+## Install as a desktop extension
+
+Each release carries **`wpxmcp-<version>.mcpb`**, an MCP Bundle: the local server with its dependencies in one file. Open it in Claude Desktop (or any client that installs `.mcpb` bundles), enter your site URL, username and Application Password, and it runs — no clone, no build. Node 22 or newer must be installed. wpxmcp is also published to the official [MCP Registry](https://registry.modelcontextprotocol.io) as `io.github.alokemajumder/wpxmcp`.
+
+The bundle manages one site. For several sites, or a shared remote server, use the Cloudflare or local setup above.
+
 ## Try it before installing
 
 wpxmcp is listed on **[Glama](https://glama.ai/mcp/servers/alokemajumder/wpxmcp)**, where you can browse every tool and its schema, see the server's quality score, and test it online with the MCP Inspector before deploying anything.
