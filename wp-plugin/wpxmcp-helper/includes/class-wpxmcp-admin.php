@@ -1032,6 +1032,12 @@ class WPXMCP_Admin {
 			return new WP_Error( 'wpxmcp_nothing_to_write', 'Pass either "value" (replace) or "changes" (deep-merge).', array( 'status' => 400 ) );
 		}
 
+		// A caller that read the option with reveal:false sees secrets as "••••1234"
+		// and may send the whole object back to change one unrelated field. Writing
+		// the masked placeholder would destroy the real secret, so any value that is
+		// still a mask is replaced with the stored value it was masking.
+		$new = $this->unmask_against( $new, $previous, $option );
+
 		if ( $had ) {
 			$this->push_backup( $option, $previous );
 		}
@@ -1285,6 +1291,37 @@ class WPXMCP_Admin {
 		}
 		$tail = strlen( $s ) > 4 ? substr( $s, -4 ) : '';
 		return '••••' . $tail;
+	}
+
+	/**
+	 * Replace any value that is still a redaction mask ("••••…") with the real
+	 * value it was masking, so a settings object read with reveal:false and sent
+	 * back to change one field does not overwrite the secrets with their masks.
+	 *
+	 * @param mixed  $new      The value about to be written.
+	 * @param mixed  $previous The value currently stored.
+	 * @param string $name     Option name, for the scalar-under-a-secret-name case.
+	 * @return mixed
+	 */
+	private function unmask_against( $new, $previous, $name = '' ) {
+		$marker = '••••';
+		if ( '' !== $name && is_string( $new ) && 0 === strpos( $new, $marker ) && preg_match( self::SECRET_KEY_PATTERN, (string) $name ) ) {
+			return ( is_string( $previous ) || is_numeric( $previous ) ) ? $previous : $new;
+		}
+		if ( is_array( $new ) ) {
+			$prev_arr = is_array( $previous ) ? $previous : array();
+			$out      = array();
+			foreach ( $new as $k => $v ) {
+				$prev_v = array_key_exists( $k, $prev_arr ) ? $prev_arr[ $k ] : null;
+				if ( is_string( $k ) && preg_match( self::SECRET_KEY_PATTERN, $k ) && is_string( $v ) && 0 === strpos( $v, $marker ) ) {
+					$out[ $k ] = ( is_string( $prev_v ) || is_numeric( $prev_v ) ) ? $prev_v : $v;
+				} else {
+					$out[ $k ] = $this->unmask_against( $v, $prev_v );
+				}
+			}
+			return $out;
+		}
+		return $new;
 	}
 
 	/* --------------------------------------------------------------------- */

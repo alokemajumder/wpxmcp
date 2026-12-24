@@ -581,6 +581,12 @@ export function pluginControlTools(ctx: ToolContext): Array<ToolSpec<any>> {
         if (posted.authFailed) {
           return ok({ submitted: false, refused: true, reason: "The POST was redirected to the login screen — the admin token was not accepted." }, "Nothing was submitted.");
         }
+        if (posted.status >= 400) {
+          // A 4xx/5xx means the save did not happen (a failed nonce check, a capability
+          // denial, a plugin fatal). Reporting submitted:true here would be a false success.
+          audit({ site: client.site.id, tool: "submit_admin_form", action: "submit", target: freshAction, outcome: "error", detail: `HTTP ${posted.status}` });
+          return ok({ submitted: false, refused: true, post_status: posted.status, reason: `The form POST returned HTTP ${posted.status}, so the settings were not saved. The screen may require a capability the admin token's user lacks, or the plugin rejected the request.` }, "Nothing was submitted.");
+        }
         audit({ site: client.site.id, tool: "submit_admin_form", action: "submit", target: freshAction, outcome: "ok", detail: freshBuilt.changed.map((c) => c.name).join(",").slice(0, 200) });
 
         // Follow the redirect (same-site) to the result page and read its notices.
