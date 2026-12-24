@@ -425,8 +425,14 @@ export function inspectCliCommand(command: string): CliVerdict {
   const normalized = command.trim().replace(/^wp\s+/, "").replace(/\s+/g, " ");
   if (!normalized) return { allowed: false, write: false, reason: "Empty command." };
 
-  if (/[;&|`$><]|\$\(/.test(normalized.split("--")[0])) {
-    return { allowed: false, write: false, reason: "Shell metacharacters are not allowed — commands are emulated in PHP, not run through a shell." };
+  // Shell metacharacters outside any quoted value. The command is emulated in
+  // PHP, never run through a shell, so a ";" or "&" *inside* a quoted argument is
+  // a harmless literal — e.g. `option update greeting "Tea & Cake"`, which the
+  // old check (which also only looked before the first "--") wrongly refused.
+  // Only unquoted metacharacters could matter to a shell, and those stay refused.
+  const unquoted = normalized.replace(/"[^"]*"/g, '""').replace(/'[^']*'/g, "''");
+  if (/[;&|`$><]|\$\(/.test(unquoted)) {
+    return { allowed: false, write: false, reason: "Unquoted shell metacharacters are not allowed — quote a value that must contain them. Commands are emulated in PHP, not run through a shell." };
   }
 
   const candidates = Object.keys(CLI_ALLOWLIST)

@@ -157,7 +157,7 @@ if (draft?.draft_stylesheet) {
   const name = (await call("get_theme", { stylesheet: live })).text;
   if (/\(draft\)/.test(name)) problems.push('the live theme is still named "(draft)" after publishing');
   // Leave the theme as it was found.
-  await call("delete_theme_file", { theme: live, path: "wpx-audit-marker.txt", allow_live: true, confirm: true });
+  await call("delete_theme_file", { theme: live, path: "wpx-audit-marker.txt", allow_live_theme: true, confirm: true });
   if (!pub.json?.backup) notes.push("publish reported no backup");
 }
 
