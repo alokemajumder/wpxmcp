@@ -56,6 +56,31 @@ test("a route cannot climb out of the REST API or be redirected by rest_route", 
   assert.equal(url.searchParams.getAll("rest_route").length, 1);
 });
 
+test("a control character or # in a route cannot desync the checked route from the sent one", () => {
+  const client = clientFor({ id: "c", url: "https://h.test" });
+  // new URL() strips whitespace control chars and drops a # fragment, so these
+  // would be checked with the character and sent without it. They must be refused.
+  for (const route of ["/wp/v2/users\n", "/wp/v2/users\t", "/wp/v2/users\r", "/wp/v2/users#", "/wpxmcp\t/v1/cli", "/wp/v2/posts/.\t./users", "/wp/v2/users\u0000"]) {
+    assert.throws(() => client.buildUrl(route), /refused/, JSON.stringify(route));
+  }
+  // A clean route with ordinary query still builds.
+  assert.match(client.buildUrl("/wp/v2/posts", { status: "draft" }), /wp\/v2\/posts\?status=draft$/);
+});
+
+test("a NUL-suffixed _method key cannot smuggle a method override past the guards", () => {
+  // PHP truncates the name at NUL, so "_method\0x" would arrive as "_method".
+  assert.equal(phpParamName("_method\u0000x").toLowerCase(), "_method");
+  assert.equal(methodOverride("/x", { "_method\u0000": "DELETE" }), "DELETE");
+  const client = clientFor({ id: "c", url: "https://h.test" });
+  assert.throws(() => client.buildUrl("/wp/v2/users/2", { "_method\u0000": "DELETE" }), /refused/);
+});
+
+test("a read-only site refuses a plain write even when a tool forgets assertWritable", async () => {
+  const client = clientFor({ id: "ro2", url: "https://ro.test", username: "u", appPassword: "p", writable: false });
+  await assert.rejects(() => client.request("/wp/v2/posts", { method: "POST", body: {} }), /read-only/);
+  await assert.rejects(() => client.request("/wp/v2/posts/1", { method: "DELETE" }), /read-only/);
+});
+
 /* ---------------------------- rest_api ----------------------------- */
 
 test("rest_api refuses companion-plugin writes and confirms destructive ones", () => {
