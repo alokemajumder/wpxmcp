@@ -201,6 +201,8 @@ interface LexedSql {
   normalized: string;
   /** The same, with every quoted literal emptied — what keywords and `;` are searched in. */
   masked: string;
+  /** True when an executable comment ( /*! … *\/ ) was seen outside a string literal. */
+  execComment: boolean;
 }
 
 /**
@@ -220,6 +222,7 @@ function lexSql(input: string, backslashEscapes: boolean): LexedSql {
   let normalized = "";
   let masked = "";
   let pendingSpace = false;
+  let execComment = false;
   let src = input;
   let i = 0;
 
@@ -242,11 +245,15 @@ function lexSql(input: string, backslashEscapes: boolean): LexedSql {
       i++;
     } else if (ch === "/" && next === "*") {
       const close = src.indexOf("*/", i + 2);
-      const end = close === -1 ? src.length : close;
       if (src[i + 2] === "!") {
-        // Executable comment: splice its body back in as ordinary code.
-        const body = src.slice(i + 3, end).replace(/^\d{5,6}/, "");
-        src = src.slice(0, i) + " " + body + " " + src.slice(close === -1 ? src.length : close + 2);
+        // Executable comment ( /*! … */ ). Its body runs on the server, and a quote
+        // inside it desyncs any attempt to re-lex it from MySQL's own parse. These
+        // version-gated comments have no use in an ad-hoc query, so they are flagged
+        // and inspectSql refuses the statement outright rather than trying to read
+        // around them. (A /*! inside a string literal never reaches here.)
+        execComment = true;
+        pendingSpace = true;
+        i = close === -1 ? src.length : close + 2;
       } else {
         pendingSpace = true;
         i = close === -1 ? src.length : close + 2;
@@ -286,7 +293,7 @@ function lexSql(input: string, backslashEscapes: boolean): LexedSql {
   }
 
   const trailing = /[;\s]+$/;
-  return { normalized: normalized.replace(trailing, ""), masked: masked.replace(trailing, "") };
+  return { normalized: normalized.replace(trailing, ""), masked: masked.replace(trailing, ""), execComment };
 }
 
 export interface SqlVerdict {
@@ -298,7 +305,17 @@ export interface SqlVerdict {
 }
 
 export function inspectSql(rawQuery: string, allowMutations: boolean): SqlVerdict {
-  const { normalized } = lexSql(rawQuery, true);
+  const { normalized, execComment } = lexSql(rawQuery, true);
+
+  // Executable (version-gated) comments run on the server and can be crafted so a
+  // quote inside the body changes how the rest of the statement parses. They have
+  // no place in an ad-hoc query, so any statement that carries one is refused.
+  if (execComment) {
+    return {
+      allowed: false, mutating: true, normalized, statementCount: 1,
+      reason: "Executable SQL comments ( /*! … */ or /*M! … */ ) are refused — their body runs on the server and can hide code from inspection. Remove the comment and send the statement plainly.",
+    };
+  }
 
   // The normalized text is what gets executed, so that is what is inspected —
   // under both escape modes, since which one applies is the server's setting.

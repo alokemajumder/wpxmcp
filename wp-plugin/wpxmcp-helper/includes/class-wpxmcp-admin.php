@@ -134,11 +134,25 @@ class WPXMCP_Admin {
 	 * @return mixed
 	 */
 	public static function guard_protected_option( $value, $option, $old_value ) {
-		// The plugin's own state is written by the plugin itself during these
-		// requests (the audit log, settings backups), so it is not guarded here;
-		// the screens that could post it are on the forbidden list instead.
-		if ( ! self::$token_request || 0 === strpos( strtolower( (string) $option ), 'wpxmcp_' ) ) {
+		if ( ! self::$token_request ) {
 			return $value;
+		}
+		// The plugin writes a few of its own options while serving a request (the
+		// audit log on nearly every one). Those stay exempt. Every *other* wpxmcp_
+		// option is guarded like any protected option — above all wpxmcp_snippets,
+		// which activates PHP: a previously blanket "wpxmcp_" exemption meant a
+		// token-driven form POST to options.php could set it without the wp-admin
+		// review step. A narrow allowlist keeps the plugin's bookkeeping working
+		// while closing that path.
+		$lower = strtolower( (string) $option );
+		if ( 0 === strpos( $lower, 'wpxmcp_' ) ) {
+			$internal = ( 'wpxmcp_audit_log' === $lower
+				|| 'wpxmcp_drafts' === $lower
+				|| 'wpxmcp_preview_tokens' === $lower
+				|| 0 === strpos( $lower, 'wpxmcp_settings_backup_' ) );
+			if ( $internal ) {
+				return $value;
+			}
 		}
 		if ( wpxmcp_is_protected_option( $option ) && $value !== $old_value ) {
 			// Compare as WordPress will: a form posts "1" where the option holds 1.

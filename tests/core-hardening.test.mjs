@@ -157,10 +157,17 @@ test("keywords and semicolons inside strings do not trip the guard", () => {
   assert.equal(v.mutating, false);
 });
 
-test("MySQL executable comments are treated as code", () => {
+test("MySQL executable comments are refused outright", () => {
+  // Their body runs on the server and a quote inside it can reshape the parse,
+  // so the whole statement is refused rather than read around.
   const v = inspectSql("SELECT user_pass FROM wp_users /*!50000 INTO OUTFILE '/tmp/x' */", false);
   assert.equal(v.allowed, false);
-  assert.match(v.normalized, /INTO OUTFILE/);
+  assert.match(v.reason ?? "", /executable sql comments/i);
+  // A quote inside an executable comment must not let the rest of the statement
+  // slip through either.
+  assert.equal(inspectSql("SELECT 1 /*!99999 ' */ WHERE 1=1", false).allowed, false);
+  // …but the same characters inside a string literal are an ordinary value.
+  assert.equal(inspectSql("SELECT * FROM wp_posts WHERE post_title = '/*!50000 x */'", false).allowed, true);
 });
 
 test("a -- without trailing whitespace is not a comment in MySQL", () => {

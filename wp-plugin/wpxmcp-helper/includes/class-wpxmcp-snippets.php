@@ -357,6 +357,17 @@ class WPXMCP_Snippets {
 			return;
 		}
 
+		// Honour the site's own code-execution lockdown. When DISALLOW_FILE_EDIT or
+		// DISALLOW_FILE_MODS is set, the operator has declared that admin-managed
+		// code must not run; executing stored PHP snippets would be exactly the code
+		// execution those directives exist to prevent. (The save path already refuses
+		// to create snippets under these constants; this closes the run path for any
+		// that pre-date the constant being set.)
+		if ( ( defined( 'DISALLOW_FILE_EDIT' ) && DISALLOW_FILE_EDIT )
+			|| ( defined( 'DISALLOW_FILE_MODS' ) && DISALLOW_FILE_MODS ) ) {
+			return;
+		}
+
 		$registered = false;
 
 		foreach ( self::all() as $id => $snippet ) {
