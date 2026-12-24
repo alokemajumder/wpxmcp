@@ -117,10 +117,45 @@ export function trimText(value: unknown, max = 4000): string {
 }
 
 export function stripHtml(html: string): string {
-  return html
-    .replace(/<!--[\s\S]*?-->/g, "")
-    .replace(/<(script|style)[\s\S]*?<\/\1>/gi, "")
-    .replace(/<[^>]+>/g, " ")
+  // A single forward scan, never backtracking. The previous regex approach
+  // (`<[^>]+>` and a lazy `<script…</script>`) backtracks quadratically on
+  // pathological input such as "<".repeat(100_000), which a fetched page or a
+  // tool argument could carry — a denial-of-service. Here each index only moves
+  // forward, so the work is linear in the length of the input.
+  const n = html.length;
+  const lower = html.toLowerCase();
+  const out: string[] = [];
+  let i = 0;
+  let runStart = 0;
+  const flushText = (end: number) => {
+    if (end > runStart) out.push(html.slice(runStart, end));
+  };
+  while (i < n) {
+    if (html.charCodeAt(i) !== 0x3c /* < */) {
+      i++;
+      continue;
+    }
+    flushText(i);
+    if (lower.startsWith("<!--", i)) {
+      const end = html.indexOf("-->", i + 4);
+      i = end === -1 ? n : end + 3;
+    } else if (lower.startsWith("<script", i) || lower.startsWith("<style", i)) {
+      const tag = lower.startsWith("<script", i) ? "</script" : "</style";
+      const close = lower.indexOf(tag, i);
+      const gt = close === -1 ? -1 : html.indexOf(">", close);
+      i = gt === -1 ? n : gt + 1;
+      out.push(" ");
+    } else {
+      const gt = html.indexOf(">", i);
+      i = gt === -1 ? n : gt + 1; // an unterminated "<" drops the rest, as a browser would
+      out.push(" ");
+    }
+    runStart = i;
+  }
+  flushText(n);
+
+  return out
+    .join("")
     .replace(/&nbsp;/g, " ")
     .replace(/&amp;/g, "&")
     .replace(/&lt;/g, "<")
