@@ -61,7 +61,7 @@ export interface FetchTiming {
  */
 async function fetchProfiled(client: WordPressClient, start: URL): Promise<FetchTiming> {
   const timeoutMs = client.site.timeoutMs ?? 60_000;
-  const headers = { "User-Agent": "wpxmcp/2.0 (profiler)", Accept: "text/html,*/*;q=0.8", ...(client.site.headers ?? {}) };
+  const headers = { "User-Agent": "wpxmcp/2.1 (profiler)", Accept: "text/html,*/*;q=0.8", ...(client.site.headers ?? {}) };
   const t0 = Date.now();
   let current = start;
   const redirects: string[] = [];

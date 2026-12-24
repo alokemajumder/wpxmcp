@@ -24,7 +24,8 @@ if (WID) {
   await expectOk("list_widgets", { sidebar: placed }, (d) => d.widgets?.some((x) => x.id === WID) ? null : "created widget not listed in the sidebar it actually landed in");
   await expectOk("update_widget", { id: WID, instance: { content: "<!-- wp:paragraph --><p>Audit widget v2</p><!-- /wp:paragraph -->" } },
     (d) => /v2/.test(JSON.stringify(d.instance_settings ?? {})) ? null : "widget instance not updated");
-  await expectOk("delete_widget", { id: WID, force: true });
+  await expectOk("delete_widget", { id: WID, force: true }, (d) => d.requires_confirmation ? null : "force-deleted a widget without confirmation");
+  await expectOk("delete_widget", { id: WID, force: true, confirm: true });
 }
 
 /* ── block templates ── */

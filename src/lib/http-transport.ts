@@ -48,6 +48,38 @@ export async function handleMcpRequest(request: Request, options: HandleOptions)
     return rpcError(-32600, `Request body is ${declared} bytes; the limit is ${MAX_BODY_BYTES}. Upload large media by URL instead of base64.`, 413, headers);
   }
 
+  // Content-Length is only a claim, and a chunked body makes none. Read what
+  // actually arrives through a counter, so the cap holds either way.
+  if (request.body && request.method !== "GET" && request.method !== "HEAD") {
+    const reader = request.body.getReader();
+    const chunks: Uint8Array[] = [];
+    let bytes = 0;
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        bytes += value.byteLength;
+        if (bytes > MAX_BODY_BYTES) {
+          await reader.cancel().catch(() => undefined);
+          return rpcError(-32600, `Request body exceeds the ${MAX_BODY_BYTES}-byte limit. Upload large media by URL instead of base64.`, 413, headers);
+        }
+        chunks.push(value);
+      }
+    } catch {
+      return rpcError(-32700, "The request body could not be read.", 400, headers);
+    }
+    const body = new Uint8Array(bytes);
+    let offset = 0;
+    for (const chunk of chunks) {
+      body.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    const forwarded = new Headers(request.headers);
+    forwarded.delete("content-length");
+    forwarded.delete("transfer-encoding");
+    request = new Request(request.url, { method: request.method, headers: forwarded, body, signal: request.signal });
+  }
+
   // Configuration errors surface when the server is built; build one up front so
   // they become a readable JSON-RPC error rather than an opaque 500.
   let prebuilt: McpServer | undefined;

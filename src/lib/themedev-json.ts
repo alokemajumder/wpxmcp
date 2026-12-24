@@ -99,7 +99,7 @@ export function paletteMap(palette: unknown, into: Record<string, string> = {}):
 /** Palette colours defined as CSS custom properties in a rendered page (`--wp--preset--color--slug: value`). */
 export function paletteFromCss(css: string): Record<string, string> {
   const out: Record<string, string> = {};
-  for (const m of css.matchAll(/--wp--preset--color--([a-z0-9_-]+)\s*:\s*([^;}]+)[;}]/gi)) out[m[1].toLowerCase()] = m[2].trim();
+  for (const m of css.matchAll(/(?<![\w-])--wp--preset--color--([a-z0-9_-]{1,80})\s*:\s*([^;}]{1,400})[;}]/gi)) out[m[1].toLowerCase()] = m[2].trim();
   return out;
 }
 

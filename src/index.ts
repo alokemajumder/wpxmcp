@@ -12,6 +12,19 @@ import { buildToolset, VERSION } from "./toolset.js";
 async function main() {
   installNodePlatform();
 
+  // A stray rejection in one tool call must not take the whole server — and
+  // every other site's session — down with it. stdout is the transport, so
+  // anything diagnostic goes to stderr.
+  process.on("unhandledRejection", (reason) => {
+    console.error(`wpxmcp: unhandled rejection: ${reason instanceof Error ? reason.message : String(reason)}`);
+  });
+  process.on("uncaughtException", (error) => {
+    console.error(`wpxmcp: uncaught exception: ${error instanceof Error ? error.message : String(error)}`);
+  });
+  for (const signal of ["SIGINT", "SIGTERM"] as const) {
+    process.on(signal, () => process.exit(0));
+  }
+
   if (process.argv.includes("--version")) {
     console.log(VERSION);
     return;

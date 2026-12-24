@@ -12,7 +12,7 @@ npm run build
 npm test
 ```
 
-Node 20+ (24 recommended). The tests import the compiled `dist/`, so build before running them. They need no network and no WordPress site.
+Node 22+ (24 recommended). The tests import the compiled `dist/`, so build before running them. They need no network and no WordPress site.
 
 ## Layout
 
@@ -105,6 +105,8 @@ The first sentence of each description becomes its row. CI regenerates the file 
 **Descriptions are the interface.** A model chooses tools by reading them. Say what the tool does, when to use it instead of a neighbouring tool, and what will surprise someone who knows the REST API but not this site. Every parameter gets a `.describe()` — `tests/tool-contract.test.mjs` fails on a missing one, on a description under 40 characters, and on a tool marked both `readOnly` and `destructive`.
 
 **Errors must be actionable.** `throw new Error("Unknown content type \"foo\". Registered types: post, page, product. Run discover_content_types.")` — not `"not found"`. If you know the fix, say the fix.
+
+**Site HTML is hostile input.** Never run a regular expression with two open-ended runs (`<meta[^>]+name=…[^>]+content=`) over a fetched page; use the linear helpers in `src/lib/html-scan.ts`. A timing test in `tests/hardening-2-1.test.mjs` covers the existing scanners — add yours to it.
 
 **Destructive means previewed.** Anything irreversible returns what *would* happen plus a `confirm_token` on the first call, and only acts when that token comes back. Use `issueConfirmation` / `consumeConfirmation` with a `fingerprintOp` of the arguments — and, where the target can change between preview and apply, of the state the preview saw.
 

@@ -654,8 +654,11 @@ class WPXMCP_Diagnostics {
 			if ( '' === $url ) {
 				return new WP_Error( 'wpxmcp_missing_url', 'scope "url" needs a url.', array( 'status' => 400 ) );
 			}
-			if ( 0 === strpos( $url, '/' ) ) {
-				$url = home_url( $url );
+			if ( 0 === strpos( $url, '/' ) && 0 !== strpos( $url, '//' ) ) {
+				// A path from the web root, so a subdirectory install is not doubled.
+				$home = wp_parse_url( home_url() );
+				$url  = ( isset( $home['scheme'] ) ? $home['scheme'] : 'https' ) . '://' . ( isset( $home['host'] ) ? $home['host'] : '' )
+					. ( isset( $home['port'] ) ? ':' . $home['port'] : '' ) . $url;
 			}
 			$home_host = wp_parse_url( home_url(), PHP_URL_HOST );
 			$url_host  = wp_parse_url( $url, PHP_URL_HOST );

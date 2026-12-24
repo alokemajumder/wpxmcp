@@ -29,18 +29,21 @@ The site list is resolved from the first source that yields anything:
   "restPrefix": "/wp-json",        // "/?rest_route=" for sites without pretty permalinks
   "headers": { "CF-Access-Client-Id": "..." },  // merged into every request
   "allowInsecureTLS": false,       // accept self-signed certs (staging only; ignored on Workers)
+  "allowInsecureHttp": false,      // send credentials over plain http:// to a public host (see below)
   "timeoutMs": 60000,              // per-request timeout, covering the response body too
   "writable": true,                // false makes the site read-only at the server
   "helperNamespace": "wpxmcp/v1"   // companion plugin namespace
 }
 ```
 
-`WPX_SITES` accepts an array, `{ "sites": [...] }`, or an object map keyed by id. snake_case spellings (`app_password`, `rest_prefix`, `allow_insecure_tls`, `timeout_ms`, `bearer_token`, `helper_namespace`) are accepted too.
+`WPX_SITES` accepts an array, `{ "sites": [...] }`, or an object map keyed by id. snake_case spellings (`app_password`, `rest_prefix`, `allow_insecure_tls`, `allow_insecure_http`, `timeout_ms`, `bearer_token`, `helper_namespace`) are accepted too.
 
 Configuration is validated when it loads, and a mistake stops the server with a message naming the site and the field:
 
 - `writable` and `allowInsecureTLS` must be booleans. The strings `"true"`/`"false"` (and `1`/`0`, `yes`/`no`, `on`/`off`) are read as such; anything else is an error, so `"writable": "false"` can never silently leave a site writable.
 - `timeoutMs` must be a positive number.
+- **`http://` with credentials is refused** unless the host is local or private (`localhost`, `127.0.0.1`, `10.x`, `192.168.x`, `.test`, `.local` and similar) or the site sets `allowInsecureHttp: true`. An Application Password sent over plain HTTP can be read by anything on the path.
+- `username`, `appPassword`, `bearerToken`, `restPrefix`, `helperNamespace` and `headers` are type-checked; a secret with a trailing newline is trimmed, and one with a line break inside it is rejected without being echoed.
 - Duplicate site ids, and a `WPX_DEFAULT_SITE` that names no configured site, are errors.
 - A JSON parse error reports only the position, never the text around it, because that text may be a password.
 
@@ -53,13 +56,14 @@ Configuration is validated when it loads, and a mistake stops the server with a 
 | `WPX_SITES` | Inline JSON site list |
 | `WPX_SITES_FILE` | Path to a JSON site list (not available on Workers, which have no filesystem) |
 | `WPX_DEFAULT_SITE` | Which `site_id` is assumed when omitted. `WORDPRESS_DEFAULT_SITE` is accepted as an alias. Defaults to the first site |
-| `WORDPRESS_URL` / `WORDPRESS_USERNAME` / `WORDPRESS_APP_PASSWORD` | Single-site shorthand. Optional companions: `WORDPRESS_SITE_ID`, `WORDPRESS_SITE_NAME`, `WORDPRESS_TOKEN` (bearer token), `WORDPRESS_REST_PREFIX`, `WORDPRESS_ALLOW_INSECURE_TLS`. `WP_URL`, `WP_USERNAME`, `WP_APP_PASSWORD` and `WORDPRESS_PASSWORD` are accepted as aliases |
-| `WP_SITE_<ID>_URL` / `_USERNAME` / `_APP_PASSWORD` / `_NAME` / `_TOKEN` / `_REST_PREFIX` / `_READONLY` / `_ALLOW_INSECURE_TLS` | One site per group. `_PASSWORD` is an alias of `_APP_PASSWORD`; `_READONLY` and `_ALLOW_INSECURE_TLS` take `true` |
+| `WORDPRESS_URL` / `WORDPRESS_USERNAME` / `WORDPRESS_APP_PASSWORD` | Single-site shorthand. Optional companions: `WORDPRESS_SITE_ID`, `WORDPRESS_SITE_NAME`, `WORDPRESS_TOKEN` (bearer token), `WORDPRESS_REST_PREFIX`, `WORDPRESS_ALLOW_INSECURE_TLS`, `WORDPRESS_ALLOW_INSECURE_HTTP`, `WORDPRESS_READONLY`. `WP_URL`, `WP_USERNAME`, `WP_APP_PASSWORD` and `WORDPRESS_PASSWORD` are accepted as aliases |
+| `WP_SITE_<ID>_URL` / `_USERNAME` / `_APP_PASSWORD` / `_NAME` / `_TOKEN` / `_REST_PREFIX` / `_READONLY` / `_ALLOW_INSECURE_TLS` / `_ALLOW_INSECURE_HTTP` | One site per group. `_PASSWORD` is an alias of `_APP_PASSWORD`; the last three take any boolean spelling (`true`/`false`, `1`/`0`, `yes`/`no`, `on`/`off`) and anything else is an error |
 | `WPX_HOME` | Where the audit log, the confirmation-token key and saved skills live. Default `~/.wpxmcp` |
 | `WPX_AUDIT` | **Local:** set to `off` to disable local audit logging. **Workers:** the name of the optional KV binding for a durable audit trail |
 | `UNSPLASH_ACCESS_KEY` / `PEXELS_API_KEY` | Stock photo search |
 | `WPX_ALLOW_PRIVATE_URLS` | Set to `true` to let `create_media` (downloads by `url`) and `check_links` (external links) reach private, loopback and local-network addresses. Off by default, because those fetches run with the server's own network access. The configured WordPress host is always allowed |
-| `WPX_AUTH_TOKEN` | **Workers only** — the bearer token clients must present |
+| `WPX_UPLOAD_ROOTS` | **Local only.** Directories `create_media` may read `file_path` from, separated by `:` (`;` on Windows). Unset, any media file outside hidden directories and `WPX_HOME` can be read |
+| `WPX_AUTH_TOKEN` | **Workers only** — the bearer token clients must present. At least 32 characters; a shorter one is refused with `503` |
 | `WPX_ALLOWED_ORIGINS` | **Workers only** — comma-separated CORS origins, or `*` |
 
 ---
@@ -112,6 +116,12 @@ If `Settings → Permalinks` is set to Plain, REST is served from `?rest_route=`
 ```
 
 Every write is refused at the server, before a request is made. Reads, audits and diagnostics still work — which makes this the right default while exploring an unfamiliar site.
+
+---
+
+## Requirements
+
+Node.js 22 or newer for the local server and for building. WordPress 6.0 or newer on the sites; verified through WordPress 7.2.
 
 ---
 

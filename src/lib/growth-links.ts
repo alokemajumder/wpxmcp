@@ -2,6 +2,7 @@
  * Pure helpers for growth.ts: link extraction, link graphs, robots.txt,
  * calendar maths, CSV and bounded concurrency. No I/O, Workers-safe.
  */
+import { findTags, tagAttrs, stripComments } from "./html-scan.js";
 import { decodeHtml } from "./growth-seo.js";
 
 /* ------------------------------------------------------------------ *
@@ -54,10 +55,16 @@ export function extractLinks(html: string, base: string, opts: { images?: boolea
     seen.add(key);
     out.push({ url: url.toString(), kind });
   };
-  const source = String(html ?? "").replace(/<!--[\s\S]*?-->/g, "");
-  for (const m of source.matchAll(/<a\b[^>]*?\shref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/gi)) add(m[1] ?? m[2] ?? m[3], "a");
-  if (opts.images !== false) {
-    for (const m of source.matchAll(/<img\b[^>]*?\ssrc\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/gi)) add(m[1] ?? m[2] ?? m[3], "img");
+  const source = stripComments(String(html ?? ""));
+  const lower = source.toLowerCase();
+  const tags = [
+    ...findTags(source, "a", lower).map((t) => ({ ...t, kind: "a" as const })),
+    ...(opts.images !== false ? findTags(source, "img", lower).map((t) => ({ ...t, kind: "img" as const })) : []),
+  ].sort((x, y) => (x.kind === y.kind ? x.index - y.index : x.kind === "a" ? -1 : 1));
+  for (const t of tags) {
+    const attrs = tagAttrs(t.tag);
+    const value = t.kind === "a" ? attrs.href : attrs.src;
+    if (value !== undefined) add(value, t.kind);
   }
   return out;
 }

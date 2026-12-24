@@ -7,6 +7,7 @@
  * whole, void elements never take children, unmatched end tags are ignored
  * and unclosed elements are closed by their nearest matching ancestor's end.
  */
+import { asciiLower } from "./html-scan.js";
 import { AA_LARGE, AA_NORMAL, contrastRatio, resolveColorRef, toHex, type RGBA } from "./themedev-color.js";
 
 export interface HtmlElement {
@@ -38,6 +39,8 @@ const IMPLIED_END: Record<string, string[]> = {
 };
 
 const ENTITIES: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " ", hellip: "…", ndash: "–", mdash: "—", rsquo: "’", lsquo: "‘", rdquo: "”", ldquo: "“", raquo: "»", laquo: "«", copy: "©" };
+
+const MAX_DEPTH = 400;
 
 export function decodeHtmlEntities(s: string): string {
   return s.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (m, body: string) => {
@@ -76,7 +79,7 @@ export function parseHtml(html: string): ParsedDocument {
   let title: string | null = null;
   const top = () => stack[stack.length - 1];
   const len = html.length;
-  const lower = html.toLowerCase();
+  const lower = asciiLower(html);
   let i = 0;
 
   const pushText = (text: string) => {
@@ -173,7 +176,8 @@ export function parseHtml(html: string): ParsedDocument {
     }
     // "<div/>" is not self-closing in HTML, but "<path/>" inside SVG is.
     const foreign = tag === "svg" || tag === "math" || stack.some((s) => s.tag === "svg" || s.tag === "math");
-    if (!VOID.has(tag) && !(foreign && raw.endsWith("/>"))) stack.push(el);
+    // Depth is capped: a page of unclosed tags must not become a recursion bomb for the walkers below.
+    if (!VOID.has(tag) && !(foreign && raw.endsWith("/>")) && stack.length < MAX_DEPTH) stack.push(el);
   }
   return { root, elements, css, title };
 }
@@ -485,7 +489,7 @@ function contrastChecks(
 ): number {
   const palette: Record<string, string> = { ...(options.palette ?? {}) };
   // The page's own CSS is authoritative — it reflects a draft theme preview or style variation.
-  for (const m of doc.css.matchAll(/--wp--preset--color--([a-z0-9_-]+)\s*:\s*([^;}]+)[;}]/gi)) palette[m[1].toLowerCase()] = m[2].trim();
+  for (const m of doc.css.matchAll(/(?<![\w-])--wp--preset--color--([a-z0-9_-]{1,80})\s*:\s*([^;}]{1,400})[;}]/gi)) palette[m[1].toLowerCase()] = m[2].trim();
   const bodyRule = /(?:^|[}\s])body\s*\{([^}]*)\}/.exec(doc.css)?.[1] ?? "";
   const bodyBg = /background-color\s*:\s*([^;]+)/i.exec(bodyRule)?.[1]?.trim() ?? options.rootBackground;
   const bodyFg = /(?:^|;)\s*color\s*:\s*([^;]+)/i.exec(bodyRule)?.[1]?.trim() ?? options.rootText;

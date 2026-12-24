@@ -153,12 +153,49 @@ class WPXMCP_Snippets {
 	}
 
 	/**
+	 * Whether the current user may put code on this site.
+	 *
+	 * A snippet is PHP, CSS, JS or HTML that runs for every visitor — the same
+	 * power as the plugin editor, so it takes the same capability. WordPress
+	 * withholds `edit_plugins` when DISALLOW_FILE_EDIT or DISALLOW_FILE_MODS is
+	 * set and, on multisite, from everyone but network super admins: a site
+	 * that has locked down code editing has locked down snippets too.
+	 *
+	 * @return bool
+	 */
+	public static function user_can_write_code() {
+		/**
+		 * The capability required to create, change or activate a snippet.
+		 *
+		 * @param string $capability Default 'edit_plugins'.
+		 */
+		$capability = (string) apply_filters( 'wpxmcp_snippets_capability', 'edit_plugins' );
+		return current_user_can( WPXMCP_ADMIN_CAP ) && current_user_can( $capability );
+	}
+
+	/**
+	 * The refusal returned when code editing is locked down.
+	 *
+	 * @return WP_Error
+	 */
+	private static function code_editing_disabled() {
+		return new WP_Error(
+			'wpxmcp_code_editing_disabled',
+			'Snippets are code, and this site does not allow this user to edit code (the edit_plugins capability) — usually because DISALLOW_FILE_EDIT or DISALLOW_FILE_MODS is set in wp-config.php, or on multisite because the user is not a network super admin.',
+			array( 'status' => 403 )
+		);
+	}
+
+	/**
 	 * Create a snippet, always disabled.
 	 *
 	 * @param WP_REST_Request $request Request.
 	 * @return array|WP_Error
 	 */
 	public function rest_create( $request ) {
+		if ( ! self::user_can_write_code() ) {
+			return self::code_editing_disabled();
+		}
 		$title    = sanitize_text_field( (string) $request->get_param( 'title' ) );
 		$code     = (string) $request->get_param( 'code' );
 		$language = (string) $request->get_param( 'language' );
@@ -226,6 +263,9 @@ class WPXMCP_Snippets {
 				if ( is_wp_error( $check ) ) {
 					return $check;
 				}
+			}
+			if ( (string) $code !== $snippets[ $id ]['code'] && ! self::user_can_write_code() ) {
+				return self::code_editing_disabled();
 			}
 			if ( (string) $code !== $snippets[ $id ]['code'] && ! empty( $snippets[ $id ]['active'] ) ) {
 				// A human approved the old code, not this code. Changing an active
@@ -361,11 +401,33 @@ class WPXMCP_Snippets {
 	 * Shutdown handler: disable the snippet that was executing when PHP fataled.
 	 */
 	public static function disable_on_fatal() {
-		if ( null === self::$running ) {
-			return;
-		}
 		$error = error_get_last();
 		if ( ! $error || ! in_array( $error['type'], array( E_ERROR, E_PARSE, E_CORE_ERROR, E_COMPILE_ERROR, E_USER_ERROR, E_RECOVERABLE_ERROR ), true ) ) {
+			return;
+		}
+
+		if ( null === self::$running ) {
+			// Nothing was mid-eval, but most snippets do their work later, in a
+			// hook callback they registered. PHP reports such code as living in
+			// "…class-wpxmcp-snippets.php(123) : eval()'d code". It cannot say
+			// which snippet, so every active PHP snippet is switched off: a site
+			// that loads with no snippets beats one that fatals on every request.
+			$file = isset( $error['file'] ) ? (string) $error['file'] : '';
+			if ( false === strpos( $file, "eval()'d code" ) || false === strpos( $file, basename( __FILE__ ) ) ) {
+				return;
+			}
+			$snippets = self::all();
+			$changed  = false;
+			foreach ( $snippets as $id => $snippet ) {
+				if ( ! empty( $snippet['active'] ) && isset( $snippet['language'] ) && 'php' === $snippet['language'] ) {
+					$snippets[ $id ]['active']     = false;
+					$snippets[ $id ]['last_error'] = 'Disabled after a fatal error in snippet code: ' . $error['message'];
+					$changed                       = true;
+				}
+			}
+			if ( $changed ) {
+				update_option( self::OPTION, $snippets );
+			}
 			return;
 		}
 
@@ -420,8 +482,8 @@ class WPXMCP_Snippets {
 	 */
 	public function add_admin_page() {
 		add_management_page(
-			__( 'Code Snippets', 'wpxmcp' ),
-			__( 'Code Snippets', 'wpxmcp' ),
+			__( 'Code Snippets', 'wpxmcp-helper' ),
+			__( 'Code Snippets', 'wpxmcp-helper' ),
 			'manage_options',
 			'wpxmcp-snippets',
 			array( $this, 'render_admin_page' )
@@ -436,8 +498,20 @@ class WPXMCP_Snippets {
 			return;
 		}
 
-		// phpcs:ignore WordPress.Security.NonceVerification.Missing
-		if ( isset( $_POST['wpxmcp_snippet_nonce'] ) && wp_verify_nonce( sanitize_text_field( wp_unslash( $_POST['wpxmcp_snippet_nonce'] ) ), 'wpxmcp_snippets' ) ) {
+		// Activation is the human review step. A request that reached wp-admin
+		// on one of this plugin's own admin tokens is the MCP server, not a
+		// person at a browser, so it may look at this screen but not submit it.
+		$by_token = class_exists( 'WPXMCP_Admin' ) && WPXMCP_Admin::is_token_request();
+		$can_code = self::user_can_write_code();
+
+		if ( isset( $_POST['wpxmcp_snippet_nonce'] ) && ( $by_token || ! $can_code ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Missing
+			wpxmcp_audit( 'snippet activation refused', array( 'by_token' => $by_token ) );
+			echo '<div class="notice notice-error"><p>' . esc_html(
+				$by_token
+					? __( 'Snippets can only be activated by a person signed in to wp-admin. Nothing was changed.', 'wpxmcp-helper' )
+					: __( 'This site does not allow this user to edit code, so snippet activation is unavailable. Nothing was changed.', 'wpxmcp-helper' )
+			) . '</p></div>';
+		} elseif ( isset( $_POST['wpxmcp_snippet_nonce'] ) && wp_verify_nonce( sanitize_text_field( wp_unslash( $_POST['wpxmcp_snippet_nonce'] ) ), 'wpxmcp_snippets' ) ) {
 			// phpcs:ignore WordPress.Security.NonceVerification.Missing
 			$active   = isset( $_POST['active'] ) ? array_map( 'sanitize_key', (array) wp_unslash( $_POST['active'] ) ) : array();
 			$snippets = self::all();
@@ -452,27 +526,27 @@ class WPXMCP_Snippets {
 			}
 			update_option( self::OPTION, $snippets );
 			wpxmcp_audit( 'snippet activation changed', array( 'active' => $active ) );
-			echo '<div class="notice notice-success is-dismissible"><p>' . esc_html__( 'Snippet activation updated.', 'wpxmcp' ) . '</p></div>';
+			echo '<div class="notice notice-success is-dismissible"><p>' . esc_html__( 'Snippet activation updated.', 'wpxmcp-helper' ) . '</p></div>';
 		}
 
 		$snippets = self::all();
 		?>
 		<div class="wrap">
-			<h1><?php esc_html_e( 'Code Snippets', 'wpxmcp' ); ?></h1>
+			<h1><?php esc_html_e( 'Code Snippets', 'wpxmcp-helper' ); ?></h1>
 			<p class="description">
-				<?php esc_html_e( 'Snippets added through wpxmcp always arrive disabled. Read the code before enabling anything — an active PHP snippet runs on every request.', 'wpxmcp' ); ?>
+				<?php esc_html_e( 'Snippets added through wpxmcp always arrive disabled. Read the code before enabling anything — an active PHP snippet runs on every request.', 'wpxmcp-helper' ); ?>
 			</p>
 
 			<?php if ( empty( $snippets ) ) : ?>
-				<p><?php esc_html_e( 'No snippets have been added.', 'wpxmcp' ); ?></p>
+				<p><?php esc_html_e( 'No snippets have been added.', 'wpxmcp-helper' ); ?></p>
 			<?php else : ?>
 				<form method="post">
 					<?php wp_nonce_field( 'wpxmcp_snippets', 'wpxmcp_snippet_nonce' ); ?>
 					<table class="widefat striped">
 						<thead>
 							<tr>
-								<th style="width:80px"><?php esc_html_e( 'Active', 'wpxmcp' ); ?></th>
-								<th><?php esc_html_e( 'Snippet', 'wpxmcp' ); ?></th>
+								<th style="width:80px"><?php esc_html_e( 'Active', 'wpxmcp-helper' ); ?></th>
+								<th><?php esc_html_e( 'Snippet', 'wpxmcp-helper' ); ?></th>
 							</tr>
 						</thead>
 						<tbody>
@@ -494,7 +568,7 @@ class WPXMCP_Snippets {
 											<?php
 											printf(
 												/* translators: %s: error message. */
-												esc_html__( 'This snippet threw an error and was disabled automatically: %s', 'wpxmcp' ),
+												esc_html__( 'This snippet threw an error and was disabled automatically: %s', 'wpxmcp-helper' ),
 												esc_html( $snippet['last_error'] )
 											);
 											?>
@@ -506,7 +580,7 @@ class WPXMCP_Snippets {
 						<?php endforeach; ?>
 						</tbody>
 					</table>
-					<?php submit_button( __( 'Save activation', 'wpxmcp' ) ); ?>
+					<?php submit_button( __( 'Save activation', 'wpxmcp-helper' ) ); ?>
 				</form>
 			<?php endif; ?>
 		</div>

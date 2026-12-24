@@ -40,6 +40,10 @@ await expectOk("inspect_registry", { kind: "hooks", filter: "init" }, (d) => /\.
 await expectOk("inspect_registry", { kind: "post_types" }, (d) => JSON.stringify(d).includes('"post"') ? null : "post type missing");
 await expectOk("inspect_options", {});
 await expectOk("inspect_database", {});
+// A fresh install has no expired transients, and the tool rightly issues no
+// token when there is nothing to change — so seed one that expired long ago.
+await call("set_option", { name: "_transient_timeout_wpx_audit_expired", value: "1" });
+await call("set_option", { name: "_transient_wpx_audit_expired", value: "stale" });
 const cleanup = await expectOk("cleanup_options", { action: "delete_expired_transients" }, (d) => d.confirm_token ? null : "cleanup did not preview first");
 await expectRefused("cleanup_options", { action: "delete_options", names: ["siteurl"] }, /protect|core|refus/i, "cleanup_options(siteurl)");
 if (cleanup.json?.confirm_token) {

@@ -36,22 +36,54 @@ export interface Env {
 /** Per-isolate audit ring. Workers may evict the isolate at any time, so this is best-effort. */
 const memoryAudit = createMemoryAudit(500);
 
-function installWorkerPlatform(env: Env): Platform {
+/** KV metadata holds 1024 bytes, enough for an audit entry, so a listing needs no further reads. */
+function auditMetadata(entry: AuditEntry): AuditEntry {
+  if (JSON.stringify(entry).length <= 900) return entry;
+  return { ...entry, detail: entry.detail ? `${entry.detail.slice(0, 200)}…` : undefined, target: typeof entry.target === "string" ? entry.target.slice(0, 200) : entry.target };
+}
+
+function installWorkerPlatform(env: Env, ctx?: ExecutionContext): Platform {
   const runtime: Platform = {
     kind: "workers",
     env: env as unknown as Record<string, string | undefined>,
 
     audit(entry: AuditEntry) {
       memoryAudit.push(entry);
-      // Fire-and-forget; a failed audit write must never fail the tool call.
+      // A failed audit write must never fail the tool call — but it must be
+      // given the chance to finish: without waitUntil the runtime may cancel
+      // the write the moment the response has been sent.
       if (env.WPX_AUDIT) {
-        const key = `audit:${entry.ts}:${Math.random().toString(36).slice(2, 8)}`;
-        env.WPX_AUDIT.put(key, JSON.stringify(entry), { expirationTtl: 60 * 60 * 24 * 90 }).catch(() => undefined);
+        // Keyed by a descending timestamp so a listing returns newest first.
+        const inverted = String(9_999_999_999_999 - Date.now()).padStart(13, "0");
+        const key = `log:${inverted}:${Math.random().toString(36).slice(2, 8)}`;
+        const write = env.WPX_AUDIT
+          .put(key, JSON.stringify(entry), { expirationTtl: 60 * 60 * 24 * 90, metadata: auditMetadata(entry) })
+          .catch(() => undefined);
+        ctx?.waitUntil(write);
       }
     },
 
-    readAudit(limit: number, site?: string) {
-      return memoryAudit.read(limit, site);
+    async readAudit(limit: number, site?: string) {
+      if (!env.WPX_AUDIT) return memoryAudit.read(limit, site);
+      // The durable trail, shared by every isolate. KV is eventually
+      // consistent, so the newest entries may lag by a few seconds.
+      const out: AuditEntry[] = [];
+      let cursor: string | undefined;
+      try {
+        for (let page = 0; page < 5 && out.length < limit; page++) {
+          const listing = await env.WPX_AUDIT.list<AuditEntry>({ prefix: "log:", limit: 1000, cursor });
+          for (const key of listing.keys) {
+            const entry = key.metadata;
+            if (entry && (!site || entry.site === site)) out.push(entry);
+            if (out.length >= limit) break;
+          }
+          if (listing.list_complete) break;
+          cursor = listing.cursor;
+        }
+      } catch {
+        return memoryAudit.read(limit, site);
+      }
+      return out.length ? out : memoryAudit.read(limit, site);
     },
 
     confirmSecret() {
@@ -108,18 +140,28 @@ function corsHeaders(request: Request, env: Env): Record<string, string> {
   return headers;
 }
 
+/** The shortest shared secret this Worker will run with. `openssl rand -hex 32` gives 64. */
+const MIN_AUTH_TOKEN_LENGTH = 32;
+
 /**
  * Constant-time comparison, so a wrong token cannot be discovered by timing.
+ * Both sides are hashed first: the digests are always the same length, so
+ * neither the comparison time nor an early exit reveals how long the token is.
  */
-function safeEqual(a: string, b: string): boolean {
-  if (a.length !== b.length) return false;
+async function safeEqual(a: string, b: string): Promise<boolean> {
+  const encoder = new TextEncoder();
+  const [da, db] = await Promise.all([
+    crypto.subtle.digest("SHA-256", encoder.encode(a)),
+    crypto.subtle.digest("SHA-256", encoder.encode(b)),
+  ]);
+  const [x, y] = [new Uint8Array(da), new Uint8Array(db)];
   let diff = 0;
-  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  for (let i = 0; i < x.length; i++) diff |= x[i] ^ y[i];
   return diff === 0;
 }
 
 /** `cors` rides on the refusals too, or a browser client cannot even read why it was refused. */
-function authorize(request: Request, env: Env, cors: Record<string, string>): Response | null {
+async function authorize(request: Request, env: Env, cors: Record<string, string>): Promise<Response | null> {
   if (!env.WPX_AUTH_TOKEN) {
     // Deployed without a token, this Worker would let anyone drive the WordPress
     // sites whose credentials it holds. Refuse rather than run wide open.
@@ -132,10 +174,23 @@ function authorize(request: Request, env: Env, cors: Record<string, string>): Re
     );
   }
 
-  const header = request.headers.get("Authorization") ?? "";
-  const presented = header.replace(/^Bearer\s+/i, "").trim();
+  if (env.WPX_AUTH_TOKEN.trim().length < MIN_AUTH_TOKEN_LENGTH) {
+    // The token guards every site this Worker holds credentials for, and it
+    // also keys the confirmation tokens. A short one is guessable.
+    return new Response(
+      JSON.stringify({
+        error: `WPX_AUTH_TOKEN is shorter than ${MIN_AUTH_TOKEN_LENGTH} characters, so this deployment refuses every request.`,
+        fix: "Replace it with a long random token: `openssl rand -hex 32 | npx wrangler secret put WPX_AUTH_TOKEN`, then update your MCP client.",
+      }),
+      { status: 503, headers: { "Content-Type": "application/json", ...cors } }
+    );
+  }
 
-  if (!presented || !safeEqual(presented, env.WPX_AUTH_TOKEN)) {
+  // Only the Bearer scheme: a bare token, or one sent as Basic, is not accepted.
+  const match = /^Bearer\s+(\S.*)$/i.exec(request.headers.get("Authorization") ?? "");
+  const presented = match ? match[1].trim() : "";
+
+  if (!presented || !(await safeEqual(presented, env.WPX_AUTH_TOKEN.trim()))) {
     return new Response(
       JSON.stringify({
         error: "Unauthorized.",
@@ -148,7 +203,7 @@ function authorize(request: Request, env: Env, cors: Record<string, string>): Re
 }
 
 export default {
-  async fetch(request: Request, env: Env): Promise<Response> {
+  async fetch(request: Request, env: Env, ctx?: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
     const cors = corsHeaders(request, env);
 
@@ -164,9 +219,9 @@ export default {
           version: VERSION,
           runtime: "cloudflare-workers",
           transport: "streamable-http (stateless)",
-          protocol: ["2026-07-28", "2025-11-25", "2025-06-18", "2025-03-26"],
+          protocol: ["2026-07-28", "2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"],
           endpoint: "/mcp",
-          auth_configured: Boolean(env.WPX_AUTH_TOKEN),
+          auth_configured: Boolean(env.WPX_AUTH_TOKEN && env.WPX_AUTH_TOKEN.trim().length >= MIN_AUTH_TOKEN_LENGTH),
         }),
         { status: 200, headers: { "Content-Type": "application/json", ...cors } }
       );
@@ -179,10 +234,10 @@ export default {
       );
     }
 
-    const denied = authorize(request, env, cors);
+    const denied = await authorize(request, env, cors);
     if (denied) return denied;
 
-    installWorkerPlatform(env);
+    installWorkerPlatform(env, ctx);
 
     return handleMcpRequest(request, {
       headers: cors,

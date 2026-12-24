@@ -126,6 +126,7 @@ export function appearanceTools(ctx: ToolContext) {
 
     defineTool({
       name: "create_menu",
+      destructive: false,
       title: "Create a navigation menu",
       description: "Create an empty navigation menu, optionally assigning it to one or more theme locations. Add entries afterwards with add_menu_item.",
       schema: {
@@ -197,6 +198,7 @@ export function appearanceTools(ctx: ToolContext) {
 
     defineTool({
       name: "add_menu_item",
+      destructive: false,
       title: "Add a menu item",
       description:
         "Add an entry to a navigation menu. It can point at a post, page or custom post type (object_id + object), a taxonomy term, or an arbitrary URL. Use `parent` to nest it under another item and `menu_order` to position it.",
@@ -268,10 +270,19 @@ export function appearanceTools(ctx: ToolContext) {
       title: "Delete a menu item",
       destructive: true,
       description: "Remove one item from a navigation menu. Its children are re-parented to the top level rather than deleted.",
-      schema: { site_id: siteIdSchema, id: z.number().int().describe("The menu item ID.") },
-      handler: async ({ site_id, id }) => {
+      schema: {
+        site_id: siteIdSchema,
+        id: z.number().int().describe("The menu item ID."),
+        confirm: z.boolean().optional().default(false).describe("Menu items have no trash. Call without it to see what would be removed, then again with confirm: true."),
+      },
+      handler: async ({ site_id, id, confirm }) => {
         const client = site(site_id);
         client.assertWritable("delete_menu_item");
+        if (!confirm) {
+          const current = await client.get<any>(`/wp/v2/menu-items/${id}`, { context: "edit" });
+          return ok({ deleted: false, requires_confirmation: true, would_delete: shapeMenuItem(current.data) },
+            "Nothing was deleted. Menu items have no trash — call again with confirm: true to remove this one.");
+        }
         const res = await client.del<any>(`/wp/v2/menu-items/${id}`, { force: true });
         audit({ site: client.site.id, tool: "delete_menu_item", action: "delete", target: id, outcome: "ok" });
         return ok({ deleted: true, id, previous: res.data?.previous ? shapeMenuItem(res.data.previous) : undefined });
@@ -358,6 +369,7 @@ export function appearanceTools(ctx: ToolContext) {
 
     defineTool({
       name: "create_widget",
+      destructive: false,
       title: "Add a widget",
       description:
         "Add a widget to a sidebar. `id_base` names the widget type (block, text, nav_menu, search, categories, recent-posts…). For the modern \"block\" widget, put block markup in instance.content — that is how the block-based widget editor stores everything.",
@@ -458,10 +470,16 @@ export function appearanceTools(ctx: ToolContext) {
         site_id: siteIdSchema,
         id: z.string().describe("Widget id."),
         force: z.boolean().optional().default(false).describe("Delete permanently instead of moving to inactive widgets."),
+        confirm: z.boolean().optional().default(false).describe("Required together with force: a permanent delete cannot be undone."),
       },
-      handler: async ({ site_id, id, force }) => {
+      handler: async ({ site_id, id, force, confirm }) => {
         const client = site(site_id);
         client.assertWritable("delete_widget");
+        if (force && !confirm) {
+          const current = await client.get<any>(`/wp/v2/widgets/${routeId(id, "widget id")}`, { context: "edit" });
+          return ok({ deleted: false, requires_confirmation: true, would_delete: { id, id_base: current.data?.id_base, sidebar: current.data?.sidebar } },
+            "Nothing was deleted. A forced delete discards the widget's settings — call again with confirm: true, or omit force to move it to the inactive area instead.");
+        }
         await client.del(`/wp/v2/widgets/${routeId(id, "widget id")}`, force ? { force: true } : undefined);
         audit({ site: client.site.id, tool: "delete_widget", action: force ? "delete" : "deactivate", target: id, outcome: "ok" });
         return ok({ deleted: true, permanent: Boolean(force), id },

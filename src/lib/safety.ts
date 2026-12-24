@@ -19,9 +19,9 @@ export function audit(entry: Omit<AuditEntry, "ts">) {
   }
 }
 
-export function readAudit(limit = 100, siteFilter?: string): AuditEntry[] {
+export async function readAudit(limit = 100, siteFilter?: string): Promise<AuditEntry[]> {
   try {
-    return platform().readAudit(limit, siteFilter);
+    return await platform().readAudit(limit, siteFilter);
   } catch {
     return [];
   }
@@ -357,7 +357,7 @@ export function enforceRowLimit(query: string, maxRows: number): { query: string
  * ------------------------------------------------------------------ */
 
 /** Commands the emulated CLI will run. Anything not listed here is refused. */
-export const CLI_ALLOWLIST: Record<string, { write: boolean; description: string }> = {
+export const CLI_ALLOWLIST: Record<string, { write: boolean; confirm?: boolean; description: string }> = {
   "cache flush": { write: true, description: "Flush the object cache" },
   "core check-update": { write: false, description: "Check for a core update" },
   "core version": { write: false, description: "Print the WordPress version" },
@@ -368,27 +368,27 @@ export const CLI_ALLOWLIST: Record<string, { write: boolean; description: string
   "db tables": { write: false, description: "List database tables" },
   "option get": { write: false, description: "Read an option" },
   "option list": { write: false, description: "List options" },
-  "option update": { write: true, description: "Write an option" },
-  "option delete": { write: true, description: "Delete an option" },
+  "option update": { write: true, confirm: true, description: "Write an option" },
+  "option delete": { write: true, confirm: true, description: "Delete an option" },
   "plugin list": { write: false, description: "List plugins" },
   "plugin get": { write: false, description: "Show one plugin" },
   "plugin activate": { write: true, description: "Activate a plugin" },
   "plugin deactivate": { write: true, description: "Deactivate a plugin" },
   "plugin install": { write: true, description: "Install a plugin from the .org repository" },
   "plugin update": { write: true, description: "Update a plugin" },
-  "plugin delete": { write: true, description: "Delete an inactive plugin" },
+  "plugin delete": { write: true, confirm: true, description: "Delete an inactive plugin" },
   "post list": { write: false, description: "List posts" },
   "post meta get": { write: false, description: "Read post meta" },
   "post meta list": { write: false, description: "List post meta" },
   "post meta update": { write: true, description: "Write post meta" },
-  "post meta delete": { write: true, description: "Delete post meta" },
+  "post meta delete": { write: true, confirm: true, description: "Delete post meta" },
   "rewrite flush": { write: true, description: "Flush rewrite rules" },
   "rewrite list": { write: false, description: "List rewrite rules" },
   "role list": { write: false, description: "List roles" },
-  "search-replace": { write: true, description: "Search and replace across tables (dry-run first)" },
+  "search-replace": { write: true, confirm: true, description: "Search and replace across tables (dry-run first)" },
   "theme list": { write: false, description: "List themes" },
   "theme get": { write: false, description: "Show one theme" },
-  "theme activate": { write: true, description: "Activate a theme" },
+  "theme activate": { write: true, confirm: true, description: "Activate a theme" },
   "theme install": { write: true, description: "Install a theme from the .org repository" },
   "theme update": { write: true, description: "Update a theme" },
   "theme mod list": { write: false, description: "List theme modifications" },
@@ -399,9 +399,9 @@ export const CLI_ALLOWLIST: Record<string, { write: boolean; description: string
   "user list": { write: false, description: "List users" },
   "user get": { write: false, description: "Show one user" },
   "user meta get": { write: false, description: "Read user meta" },
-  "user meta update": { write: true, description: "Write user meta" },
-  "user add-role": { write: true, description: "Add a role to a user" },
-  "user remove-role": { write: true, description: "Remove a role from a user" },
+  "user meta update": { write: true, confirm: true, description: "Write user meta" },
+  "user add-role": { write: true, confirm: true, description: "Add a role to a user" },
+  "user remove-role": { write: true, confirm: true, description: "Remove a role from a user" },
   "menu list": { write: false, description: "List nav menus" },
   "menu item list": { write: false, description: "List items in a nav menu" },
   "sidebar list": { write: false, description: "List sidebars" },
@@ -414,6 +414,8 @@ export const CLI_ALLOWLIST: Record<string, { write: boolean; description: string
 export interface CliVerdict {
   allowed: boolean;
   write: boolean;
+  /** Removes, overwrites or changes privilege — runs only with a confirm_token. */
+  confirm?: boolean;
   matched?: string;
   reason?: string;
 }
@@ -441,7 +443,7 @@ export function inspectCliCommand(command: string): CliVerdict {
   }
 
   const matched = candidates[0];
-  return { allowed: true, write: CLI_ALLOWLIST[matched].write, matched };
+  return { allowed: true, write: CLI_ALLOWLIST[matched].write, confirm: CLI_ALLOWLIST[matched].confirm === true, matched };
 }
 
 async function sha256Hex(value: string): Promise<string> {

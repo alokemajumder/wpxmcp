@@ -118,6 +118,7 @@ export function taxonomyTools(ctx: ToolContext) {
 
     defineTool({
       name: "create_term",
+      destructive: false,
       title: "Create a term",
       description: "Create a term in any taxonomy. If a term with the same name already exists, WordPress rejects it — search with list_terms first when you might be duplicating.",
       schema: {

@@ -83,6 +83,7 @@ export function userTools(ctx: ToolContext) {
 
     defineTool({
       name: "create_user",
+      destructive: false,
       title: "Create a user",
       description:
         "Create a WordPress user. Requires an Administrator account. Choose the role deliberately — \"administrator\" grants full control of the site including plugin and theme installation.",

@@ -1,3 +1,4 @@
+import { findTags, tagAttrs } from "./html-scan.js";
 /**
  * Pure helpers behind the webmaster "ops" tools: version matching against
  * WPVulnerability ranges, response signatures for exposed files, header
@@ -205,9 +206,13 @@ export function looksLikeDirectoryListing(body: string): boolean {
 
 /** WordPress version from a generator meta tag, if the page leaks it. */
 export function generatorVersion(html: string): string | null {
-  const m = /<meta[^>]+name=["']generator["'][^>]+content=["']WordPress\s+([0-9][0-9a-z.\-]*)["']/i.exec(html)
-    ?? /<meta[^>]+content=["']WordPress\s+([0-9][0-9a-z.\-]*)["'][^>]+name=["']generator["']/i.exec(html);
-  return m ? m[1] : null;
+  for (const { tag } of findTags(html, "meta")) {
+    const attrs = tagAttrs(tag);
+    if ((attrs.name ?? "").toLowerCase() !== "generator") continue;
+    const m = /^WordPress\s+([0-9][0-9a-z.\-]*)$/i.exec((attrs.content ?? "").trim());
+    if (m) return m[1];
+  }
+  return null;
 }
 
 /** A short, redacted excerpt suitable for evidence — never real file contents. */
@@ -335,8 +340,9 @@ export function scoreFindings(findings: Finding[]): { score: number; grade: "A" 
 
 export function isLocalHost(hostname: string): boolean {
   const h = hostname.toLowerCase().replace(/^\[|\]$/g, "");
-  return h === "localhost" || h === "::1" || /^127\./.test(h) || h.endsWith(".local") || h.endsWith(".test") || h.endsWith(".localhost")
-    || /^10\./.test(h) || /^192\.168\./.test(h) || /^172\.(1[6-9]|2\d|3[01])\./.test(h);
+  const ipv4 = /^\d{1,3}(\.\d{1,3}){3}$/.test(h);
+  return h === "localhost" || h === "::1" || (ipv4 && /^127\./.test(h)) || h.endsWith(".local") || h.endsWith(".test") || h.endsWith(".localhost")
+    || (ipv4 && (/^10\./.test(h) || /^192\.168\./.test(h) || /^172\.(1[6-9]|2\d|3[01])\./.test(h)));
 }
 
 const DAY = 24 * 3600 * 1000;

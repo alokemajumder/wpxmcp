@@ -64,6 +64,8 @@ openssl rand -hex 32 | npx wrangler secret put WPX_AUTH_TOKEN
 
 Save the value it printed — clients need it, and you cannot read it back.
 
+**The token must be at least 32 characters.** A shorter one is treated as not configured and every request gets `503`; `openssl rand -hex 32` gives 64. Only `Authorization: Bearer <token>` is accepted.
+
 ### Your WordPress sites (required)
 
 **Several sites**, as one JSON secret:
@@ -121,7 +123,7 @@ curl https://wpxmcp.<your-subdomain>.workers.dev/health
 ```json
 {
   "service": "wpxmcp",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "runtime": "cloudflare-workers",
   "transport": "streamable-http (stateless)",
   "protocol": ["2026-07-28", "2025-11-25", "2025-06-18", "2025-03-26"],
@@ -153,15 +155,27 @@ One endpoint serves both generations of the protocol, through the SDK's `createM
 
 Nothing needs configuring: the version each request names decides how it is handled. A fresh server is built per request, so no state is shared between callers and an isolate can be evicted between calls.
 
+### How this relates to Cloudflare's remote MCP guide
+
+Cloudflare's [Build a Remote MCP server](https://developers.cloudflare.com/agents/model-context-protocol/guides/remote-mcp-server/) guide describes the same shape wpxmcp uses: Streamable HTTP, a stateless handler, a fresh server per request, no Durable Object or session, and anything that must outlive a request kept in a binding (here, the optional `WPX_AUDIT` KV namespace). You connect the same way — `claude mcp add --transport http …`, the MCP Inspector, or any Streamable HTTP client.
+
+The difference is authentication. Cloudflare's guide — and the [announcement that introduced it](https://blog.cloudflare.com/remote-model-context-protocol-servers-mcp/) — puts multi-user servers behind OAuth with `workers-oauth-provider`, so each person signs in. wpxmcp is a single-tenant server holding *your* WordPress credentials, so it uses one shared secret: a bearer token of at least 32 characters, compared in constant time. That means:
+
+- Clients that can send a custom `Authorization` header (Claude Code, Claude Desktop and Cursor via JSON config, the MCP Inspector) connect directly.
+- Clients that only support OAuth sign-in for remote servers cannot use the bearer token on their own. Put the Worker behind [Cloudflare Access](https://developers.cloudflare.com/cloudflare-one/) for per-person sign-in, or bridge with `mcp-remote` and a header.
+- Everyone with the token has the same access. Rotate it when someone leaves ([Rotating and revoking](#rotating-and-revoking)).
+
+Per-user OAuth is not built in.
+
 ### Request limits
 
-- **Body size:** a request whose declared `Content-Length` exceeds **32 MiB** is refused with `413` before any work is done. Tool arguments are small; the largest legitimate body is a `create_media` upload sent as `base64_data`. For large files, pass `url` instead.
+- **Body size:** a request over **32 MiB** is refused with `413` before any work is done — by its declared `Content-Length`, and by counting the bytes when none is declared. Tool arguments are small; the largest legitimate body is a `create_media` upload sent as `base64_data`. For large files, pass `url` instead.
 - **GET `/mcp`** returns `405` — a stateless server holds no server-initiated stream open.
 - **Configuration errors** (a malformed `WPX_SITES`, say) come back as HTTP 500 with a JSON-RPC error whose message names the problem (`Server configuration error: …`), rather than an unexplained failure.
 
 ### Bundle size
 
-The Worker bundles to roughly **3 MB, about 640 KB gzipped** (`npx wrangler deploy --dry-run` prints the figure; CI runs that dry-run build on every push). That is comfortably inside Cloudflare's size limit for the free plan.
+The Worker bundles to roughly **3.2 MB, about 675 KB gzipped** (`npx wrangler deploy --dry-run` prints the figure; CI runs that dry-run build on every push). That is comfortably inside Cloudflare's size limit for the free plan.
 
 ---
 
@@ -266,7 +280,7 @@ Add this to `wrangler.json`, pasting the id Wrangler printed:
 
 `wrangler.json` is strict JSON — no comments and no trailing commas, or the deploy button's parser will reject it.
 
-Entries are written with a 90-day TTL. Independently of this, the companion plugin keeps its own append-only log on each WordPress site, which is the record that matters when you are reconstructing what changed.
+Entries are written one key per action with a 90-day TTL, and `get_audit_log` reads them back from KV. Independently of this, the companion plugin keeps its own append-only log on each WordPress site, which is the record that matters when you are reconstructing what changed.
 
 ---
 
@@ -312,7 +326,8 @@ Both entry points build the same server through `src/lib/server.ts`, from the sa
 
 | Symptom | Cause and fix |
 | --- | --- |
-| `503` with a message about `WPX_AUTH_TOKEN` | The token secret is not set. Step 3. |
+| `503` with a message about `WPX_AUTH_TOKEN` | The token secret is not set, or is shorter than 32 characters. Step 3. |
+| `Server configuration error` naming `http://` | A site with credentials is configured over plain HTTP. Use `https://`, or set `allowInsecureHttp` on that site if you accept the risk. |
 | `401 Unauthorized` | The token is missing or wrong. Check the `Authorization: Bearer …` header. |
 | `No WordPress sites are configured` | `WPX_SITES` is unset or malformed. It must be a JSON **array** or object map. |
 | `Could not parse WPX_SITES` | Invalid JSON — usually a smart quote from copy-paste, or a missing comma. |

@@ -45,3 +45,16 @@ export async function requireHelper(client: WordPressClient, tool: string, why =
   }
   return ns;
 }
+
+/**
+ * A site's custom headers (Cloudflare Access tokens and the like) for one
+ * outbound URL. They are withheld when an https site is being reached over
+ * plain http — a downgrade probe or redirect must not carry them in cleartext.
+ */
+export function siteHeadersFor(site: { url: string; headers?: Record<string, string> }, target: URL | string): Record<string, string> {
+  if (!site.headers) return {};
+  let protocol = "";
+  try { protocol = new URL(String(target)).protocol; } catch { return {}; }
+  if (protocol === "http:" && site.url.toLowerCase().startsWith("https:")) return {};
+  return site.headers;
+}

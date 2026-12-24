@@ -20,7 +20,7 @@ import { themeDevTools } from "./tools/themedev.js";
 import { growthTools } from "./tools/growth.js";
 import { pluginControlTools } from "./tools/plugin-control.js";
 
-export const VERSION = "2.0.0";
+export const VERSION = "2.1.0";
 
 export const INSTRUCTIONS = `wpxmcp manages self-hosted WordPress sites over the REST API.
 

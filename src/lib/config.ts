@@ -34,6 +34,8 @@ export interface SiteConfig {
   restPrefix?: string;
   /** Extra headers merged into every request (e.g. Cloudflare Access, basic-auth staging gates). */
   headers?: Record<string, string>;
+  /** Send credentials to a plain http:// site that is not on a local or private address. */
+  allowInsecureHttp?: boolean;
   /** Allow self-signed certificates (staging boxes). */
   allowInsecureTLS?: boolean;
   /** Per-request timeout in ms. */
@@ -94,6 +96,42 @@ function slugify(input: string): string {
     .replace(/^-|-$/g, "");
 }
 
+/** Loopback, private-range and development-TLD hosts, where plain http:// is normal. */
+function isPrivateHost(hostname: string): boolean {
+  const h = hostname.toLowerCase().replace(/^\[|\]$/g, "");
+  if (h === "localhost" || /\.(localhost|local|test|internal|lan|home\.arpa)$/.test(h)) return true;
+  if (h === "::1" || /^f[cd][0-9a-f]{2}:/.test(h) || /^fe80:/.test(h)) return true;
+  const m = /^(\d{1,3})\.(\d{1,3})\.\d{1,3}\.\d{1,3}$/.exec(h);
+  if (!m) return false;
+  const [a, b] = [Number(m[1]), Number(m[2])];
+  return a === 127 || a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 169 && b === 254);
+}
+
+/** What an HTTP header value may contain. CR, LF and NUL make fetch throw — quoting the value. */
+const HEADER_VALUE = /^[\t\x20-\x7e\x80-\xff]*$/;
+const HEADER_NAME = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/;
+
+/** An optional string setting; anything else is a config mistake worth naming (never quoting). */
+function optionalString(value: unknown, field: string, siteId: string): string | undefined {
+  if (value === undefined || value === null || value === "") return undefined;
+  if (typeof value === "number") return String(value);
+  if (typeof value !== "string") throw new Error(`Site "${siteId}" has a ${field} that is not a string.`);
+  return value;
+}
+
+function coerceHeaders(raw: unknown, siteId: string): Record<string, string> | undefined {
+  if (raw === undefined || raw === null) return undefined;
+  if (typeof raw !== "object" || Array.isArray(raw)) throw new Error(`Site "${siteId}" has headers that are not an object of name/value pairs.`);
+  const out: Record<string, string> = {};
+  for (const [name, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (!HEADER_NAME.test(name)) throw new Error(`Site "${siteId}" has a header whose name is not a valid HTTP header name.`);
+    if (typeof value !== "string" && typeof value !== "number") throw new Error(`Site "${siteId}" header "${name}" is not a string.`);
+    if (!HEADER_VALUE.test(String(value))) throw new Error(`Site "${siteId}" header "${name}" contains a line break or control character. Check for a trailing newline in the value.`);
+    out[name] = String(value);
+  }
+  return out;
+}
+
 function coerceSite(raw: any, fallbackId: string): SiteConfig {
   if (!raw || typeof raw !== "object") {
     throw new Error(`Site "${fallbackId}" is not an object.`);
@@ -109,20 +147,52 @@ function coerceSite(raw: any, fallbackId: string): SiteConfig {
     // setTimeout treats NaN as ~1ms, so every request would time out at once.
     throw new Error(`Site "${id}" has timeoutMs: ${JSON.stringify(raw.timeoutMs ?? raw.timeout_ms)}, which is not a positive number of milliseconds.`);
   }
-  let restPrefix: string = raw.restPrefix ?? raw.rest_prefix ?? "/wp-json";
+  let restPrefix = optionalString(raw.restPrefix ?? raw.rest_prefix, "restPrefix", id) ?? "/wp-json";
   if (!restPrefix.startsWith("/")) restPrefix = `/${restPrefix}`;
+
+  const username = optionalString(raw.username ?? raw.user, "username", id);
+  // Secrets copied from a terminal or a secrets manager often carry a trailing
+  // newline, which would otherwise surface later as an opaque fetch error.
+  const appPassword = optionalString(raw.appPassword ?? raw.app_password ?? raw.password, "appPassword", id)?.trim();
+  const bearerToken = optionalString(raw.bearerToken ?? raw.bearer_token ?? raw.token, "bearerToken", id)?.trim();
+  if (bearerToken && !HEADER_VALUE.test(bearerToken)) {
+    throw new Error(`Site "${id}" has a bearerToken containing a line break or control character.`);
+  }
+  if (username && /[\r\n\0:]/.test(username)) {
+    throw new Error(`Site "${id}" has a username containing a colon, line break or control character, which HTTP Basic authentication cannot carry.`);
+  }
+  if (appPassword && /[\r\n\0]/.test(appPassword)) {
+    throw new Error(`Site "${id}" has an appPassword containing a line break or control character.`);
+  }
+  const headers = coerceHeaders(raw.headers, id);
+
+  const allowInsecureHttp = parseBool(raw.allowInsecureHttp ?? raw.allow_insecure_http, false, "allowInsecureHttp", id);
+  const parsedUrl = new URL(normalized);
+  const sendsSecrets = Boolean(bearerToken || (username && appPassword) || (headers && Object.keys(headers).length));
+  if (parsedUrl.protocol === "http:" && sendsSecrets && !allowInsecureHttp && !isPrivateHost(parsedUrl.hostname)) {
+    throw new Error(
+      `Site "${id}" uses http://, so its credentials would cross the network unencrypted and anyone on the path could take over the site. Use the https:// address. If this really is a trusted private network, set allowInsecureHttp: true on the site.`
+    );
+  }
+
+  const helperNamespace = (optionalString(raw.helperNamespace ?? raw.helper_namespace, "helperNamespace", id) ?? "wpxmcp/v1").replace(/^\/+|\/+$/g, "");
+  if (!/^[a-z0-9_-]+(\/[a-z0-9_.-]+)*$/i.test(helperNamespace)) {
+    throw new Error(`Site "${id}" has a helperNamespace that is not a REST namespace such as "wpxmcp/v1".`);
+  }
+
   return {
     id,
     name: String(raw.name ?? raw.label ?? id),
     url: normalized,
-    username: raw.username ?? raw.user ?? undefined,
-    appPassword: raw.appPassword ?? raw.app_password ?? raw.password ?? undefined,
-    bearerToken: raw.bearerToken ?? raw.bearer_token ?? raw.token ?? undefined,
+    username,
+    appPassword,
+    bearerToken,
     restPrefix,
-    headers: raw.headers ?? undefined,
+    headers,
+    allowInsecureHttp,
     allowInsecureTLS: parseBool(raw.allowInsecureTLS ?? raw.allow_insecure_tls, false, "allowInsecureTLS", id),
     timeoutMs,
-    helperNamespace: raw.helperNamespace ?? raw.helper_namespace ?? "wpxmcp/v1",
+    helperNamespace,
     writable: parseBool(raw.writable, true, "writable", id),
   };
 }
@@ -245,8 +315,11 @@ function fromIndexedEnv(env: NodeJS.ProcessEnv) {
         appPassword: env[p + "APP_PASSWORD"] ?? env[p + "PASSWORD"],
         bearerToken: env[p + "TOKEN"],
         restPrefix: env[p + "REST_PREFIX"],
-        allowInsecureTLS: env[p + "ALLOW_INSECURE_TLS"] === "true",
-        writable: env[p + "READONLY"] === "true" ? false : true,
+        allowInsecureTLS: env[p + "ALLOW_INSECURE_TLS"],
+        allowInsecureHttp: env[p + "ALLOW_INSECURE_HTTP"],
+        // Through parseBool, so READONLY=1 / TRUE / yes all mean read-only
+        // instead of silently leaving the site writable.
+        writable: !parseBool(env[p + "READONLY"], false, "READONLY", raw.toLowerCase()),
       },
       raw.toLowerCase()
     );
@@ -268,7 +341,9 @@ function fromSingleEnv(env: NodeJS.ProcessEnv) {
           appPassword: env.WORDPRESS_APP_PASSWORD ?? env.WP_APP_PASSWORD ?? env.WORDPRESS_PASSWORD,
           bearerToken: env.WORDPRESS_TOKEN,
           restPrefix: env.WORDPRESS_REST_PREFIX,
-          allowInsecureTLS: env.WORDPRESS_ALLOW_INSECURE_TLS === "true",
+          allowInsecureTLS: env.WORDPRESS_ALLOW_INSECURE_TLS,
+          allowInsecureHttp: env.WORDPRESS_ALLOW_INSECURE_HTTP,
+          writable: !parseBool(env.WORDPRESS_READONLY, false, "WORDPRESS_READONLY", "default"),
         },
         "default"
       ),

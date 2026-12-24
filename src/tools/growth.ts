@@ -1,3 +1,4 @@
+import { siteHeadersFor } from "../lib/http-utils.js";
 import { z } from "zod";
 import { defineTool, ok, siteIdSchema, stripHtml, unwrap, wordCount, type ToolContext, type ToolSpec } from "../lib/tooling.js";
 import type { WordPressClient } from "../lib/client.js";
@@ -23,7 +24,7 @@ import {
  * HTTP helpers (front-end fetches, not REST)
  * ------------------------------------------------------------------ */
 
-const UA = "wpxmcp/2.0 (site auditor)";
+const UA = "wpxmcp/2.1 (site auditor)";
 const MAX_REDIRECTS = 5;
 const SKIP_TYPES = new Set(["attachment", "nav_menu_item", "wp_block", "wp_template", "wp_template_part", "wp_navigation", "wp_global_styles", "wp_font_family", "wp_font_face"]);
 
@@ -55,7 +56,7 @@ async function fetchSitePage(client: WordPressClient, input: string, opts: { max
   try {
     for (;;) {
       res = await fetch(current.toString(), {
-        headers: { "User-Agent": UA, Accept: "text/html,text/plain,application/xml;q=0.9,*/*;q=0.8", ...(client.site.headers ?? {}) },
+        headers: { "User-Agent": UA, Accept: "text/html,text/plain,application/xml;q=0.9,*/*;q=0.8", ...siteHeadersFor(client.site, current) },
         redirect: "manual",
         signal: AbortSignal.timeout(timeoutMs),
       });

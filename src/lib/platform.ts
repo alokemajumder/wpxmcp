@@ -26,9 +26,9 @@ export interface Platform {
   /** Append one audit entry. Never throws — auditing must not break a tool call. */
   audit(entry: AuditEntry): void;
   /** Most recent audit entries, newest first. */
-  readAudit(limit: number, site?: string): AuditEntry[];
+  readAudit(limit: number, site?: string): AuditEntry[] | Promise<AuditEntry[]>;
   /** Read a file from the machine running the server. Unavailable on Workers. */
-  readLocalFile?(path: string): { data: Uint8Array; filename: string; contentType: string };
+  readLocalFile?(path: string, maxBytes?: number): { data: Uint8Array; filename: string; contentType: string };
   /**
    * A stable secret used to sign confirmation tokens.
    *

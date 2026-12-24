@@ -1,6 +1,7 @@
 import { platform } from "./platform.js";
 import type { SiteConfig } from "./config.js";
 import { WPError, hintForFailure } from "./errors.js";
+import { readCapped } from "./http-utils.js";
 
 export interface RequestOptions {
   method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
@@ -22,7 +23,7 @@ export interface WPResponse<T = any> {
   totalPages?: number;
 }
 
-const USER_AGENT = "wpxmcp/2.0 (+https://github.com/alokemajumder/wpxmcp)";
+const USER_AGENT = "wpxmcp/2.1 (+https://github.com/alokemajumder/wpxmcp)";
 
 /** UTF-8 safe base64 encode that works on both Node and Workers. */
 function encodeBase64(input: string): string {
@@ -43,6 +44,59 @@ const RETRYABLE_NETWORK = new Set([
 
 const MAX_ATTEMPTS = 3;
 const MAX_REDIRECTS = 5;
+
+/**
+ * The most a single REST response may occupy. A Worker isolate has 128 MB in
+ * total, and no legitimate REST payload approaches this; a site (or something
+ * in front of it) streaming an endless body must not take the process down.
+ */
+export const MAX_RESPONSE_BYTES = 32 * 1024 * 1024;
+
+/**
+ * The name PHP gives a query parameter. PHP trims leading spaces and rewrites
+ * spaces, dots and an unmatched "[" to underscores, so ".method", " _method"
+ * and "_method" all arrive in $_GET as "_method" — the REST server's method
+ * override. Anything deciding what a request does must compare this form.
+ */
+export function phpParamName(key: string): string {
+  const trimmed = key.replace(/^ +/, "");
+  const bracket = trimmed.indexOf("[");
+  const base = bracket === -1 || trimmed.indexOf("]", bracket) !== -1 ? (bracket === -1 ? trimmed : trimmed.slice(0, bracket)) : trimmed;
+  return base.replace(/[ .[]/g, "_");
+}
+
+/**
+ * The `_method` override a request carries, if any. WordPress dispatches on it
+ * instead of the HTTP verb, so a GET with `_method=DELETE` is a delete.
+ */
+export function methodOverride(route: string, query?: Record<string, unknown>): string | undefined {
+  let override: string | undefined;
+  const q = route.indexOf("?");
+  if (q >= 0) {
+    for (const [k, v] of new URLSearchParams(route.slice(q + 1))) {
+      if (phpParamName(k).toLowerCase() === "_method" && v !== "") override = v;
+    }
+  }
+  for (const [k, v] of Object.entries(query ?? {})) {
+    if (phpParamName(k).toLowerCase() === "_method" && v !== undefined && v !== null && v !== "") override = String(v);
+  }
+  return override?.toUpperCase();
+}
+
+/** A route may only name a path under the REST prefix — never climb out of it. */
+function assertSafeRoute(path: string) {
+  let decoded = path;
+  try {
+    decoded = decodeURIComponent(path);
+  } catch {
+    /* a stray % is not a traversal; the site will answer rest_no_route */
+  }
+  if (/[\\\0]/.test(decoded) || decoded.split("/").some((segment) => segment === "." || segment === "..")) {
+    throw new Error(
+      `The route "${path.slice(0, 200)}" contains a backslash or a "." / ".." segment, so it was refused: it would leave the REST API and send this site's credentials to another path. Use the route exactly as discover_rest_routes lists it.`
+    );
+  }
+}
 
 /** A PHP warning printed ahead of the JSON when display_errors is on. */
 const PHP_NOTICE = /^\s*(?:<br\s*\/?>\s*)?(?:<b>)?(?:PHP )?(?:Warning|Notice|Deprecated|Strict Standards|Fatal error)(?:<\/b>)?:[\s\S]*? on line (?:<b>)?\d+(?:<\/b>)?(?:<br\s*\/?>)?/i;
@@ -109,6 +163,7 @@ export class WordPressClient {
     const path = queryAt === -1 ? route : route.slice(0, queryAt);
     const inlineQuery = queryAt === -1 ? "" : route.slice(queryAt + 1);
     const clean = path.startsWith("/") ? path : `/${path}`;
+    assertSafeRoute(clean);
     const prefix = this.site.restPrefix ?? "/wp-json";
     let url: URL;
     if (prefix.includes("rest_route")) {
@@ -117,12 +172,16 @@ export class WordPressClient {
     } else {
       url = new URL(this.site.url + prefix.replace(/\/+$/, "") + clean);
     }
+    // rest_route always wins inside WordPress, on pretty-permalink sites too. A
+    // caller-supplied one would silently send the request to a different route
+    // from the one that was checked, described and audited.
     for (const [key, value] of new URLSearchParams(inlineQuery)) {
-      if (key !== "rest_route") url.searchParams.append(key, value);
+      if (phpParamName(key) !== "rest_route") url.searchParams.append(key, value);
     }
     if (query) {
       for (const [key, value] of Object.entries(query)) {
         if (value === undefined || value === null || value === "") continue;
+        if (phpParamName(key) === "rest_route") continue;
         if (Array.isArray(value)) {
           if (value.length === 0) continue;
           url.searchParams.set(key, value.join(","));
@@ -194,7 +253,17 @@ export class WordPressClient {
    */
   async request<T = any>(route: string, options: RequestOptions = {}): Promise<WPResponse<T>> {
     const method = options.method ?? "GET";
-    const idempotent = method === "GET";
+    // What WordPress will dispatch, which is not always the HTTP verb. Enforced
+    // here, under every tool, so no caller can reach a write on a read-only site
+    // — or have one replayed as an "idempotent GET" — through `_method`.
+    const override = methodOverride(route, options.query);
+    const effective = override ?? method;
+    if (override && effective !== "GET" && effective !== "HEAD" && this.site.writable === false) {
+      throw new Error(
+        `Site "${this.site.id}" is configured read-only (writable: false), so a request carrying _method=${override} was refused.`
+      );
+    }
+    const idempotent = method === "GET" && (effective === "GET" || effective === "HEAD");
 
     let lastError: unknown;
     for (let attempt = 1; attempt <= (idempotent ? MAX_ATTEMPTS : 1); attempt++) {
@@ -286,7 +355,15 @@ export class WordPressClient {
         }
         current = next.toString();
       }
-      text = await res.text();
+      const read = await readCapped(res, MAX_RESPONSE_BYTES);
+      if (read.truncated) {
+        throw new WPError(
+          `The response to ${method} ${url} is larger than ${MAX_RESPONSE_BYTES / 1024 / 1024} MB, so it was abandoned.`,
+          res.status, "response_too_large", url, method, undefined,
+          "Narrow the request: a smaller per_page, a _fields list, or a more specific route."
+        );
+      }
+      text = read.text;
     } catch (e: any) {
       if (e instanceof WPError) throw e;
       if (e?.name === "AbortError" || controller.signal.aborted) {
@@ -294,8 +371,14 @@ export class WordPressClient {
           "Raise timeoutMs for this site, or narrow the request (smaller per_page, fewer fields).");
       }
       const cause = e?.cause?.code ?? e?.code;
+      // fetch quotes an invalid header value in its message, and the header in
+      // question is this site's credential. Never pass that text on.
+      const raw = String(e?.message ?? e);
+      const detail = /header/i.test(raw)
+        ? "a configured header or credential for this site contains characters that cannot be sent in an HTTP header"
+        : raw;
       throw new WPError(
-        `Network error: ${e?.message ?? String(e)}${cause ? ` (${cause})` : ""}`,
+        `Network error: ${detail}${cause ? ` (${cause})` : ""}`,
         0, cause, url, method, undefined,
         cause === "CERT_HAS_EXPIRED" || cause === "DEPTH_ZERO_SELF_SIGNED_CERT" || cause === "SELF_SIGNED_CERT_IN_CHAIN"
           ? "TLS certificate was rejected. For a staging box set allowInsecureTLS: true on the site config."
@@ -489,12 +572,12 @@ export function guessMimeType(filename: string, fallback = "application/octet-st
  * Reads a file from the machine running this server. Only meaningful for the
  * local stdio server — a remote Worker has no access to the caller's disk.
  */
-export function readLocalFile(filePath: string): { data: Uint8Array; filename: string; contentType: string } {
+export function readLocalFile(filePath: string, maxBytes?: number): { data: Uint8Array; filename: string; contentType: string } {
   const runtime = platform();
   if (!runtime.readLocalFile) {
     throw new Error(
       `This server is running remotely (${runtime.kind}), so it cannot read "${filePath}" from your machine — there is no shared filesystem. Upload the file with \`url\` (a publicly reachable URL) or \`base64_data\` instead. Running wpxmcp locally over stdio does support file_path.`
     );
   }
-  return runtime.readLocalFile(filePath);
+  return runtime.readLocalFile(filePath, maxBytes);
 }

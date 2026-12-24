@@ -4,6 +4,65 @@ All notable changes to this project are documented here.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.1.0] — 2026-12-25
+
+A production-hardening release, audited end to end against **WordPress 7.2** (PHP 7.4–8.6) — the core source, the 7.2 field guide and a live install. Three independent reviews (server core, tools, companion plugin) and a new live suite that attacks every guard from both sides. **Update the companion plugin together with the server.**
+
+### Breaking and changed
+
+- **Node 22 or newer** is required (`engines.node`). CI runs Node 22, 24 and 26 and PHP 7.4, 8.3 and 8.6.
+- **Credentials are not sent over plain `http://` to a public host.** A site with a username, token or custom headers must use `https://`, be on a local or private address, or set `"allowInsecureHttp": true` (`WORDPRESS_ALLOW_INSECURE_HTTP`, `WP_SITE_<ID>_ALLOW_INSECURE_HTTP`). The server refuses to start otherwise.
+- **The Worker's `WPX_AUTH_TOKEN` must be at least 32 characters**; a shorter one answers `503`. Only the `Bearer` scheme is accepted.
+- **`rest_api` confirms what the dedicated tools confirm.** Every `DELETE`, and every write to `/wp/v2/users`, `plugins`, `themes`, `settings` and application passwords, returns a preview and a `confirm_token` first. Writes to the companion plugin's own routes are refused — use the dedicated tool — including when wrapped in `/batch/v1`.
+- **`run_wp_cli` confirms commands that delete, overwrite or grant**: `option update`, `option delete`, `plugin delete`, `post meta delete`, `theme activate`, `user meta update`, `user add-role`, `user remove-role` (and `search-replace`, as before).
+- **`delete_menu_item`, and `delete_widget` with `force`, need `confirm: true`**, like every other delete without a trash.
+- **`bulk_update_content` refuses more ids than `limit`** instead of dropping the rest silently.
+- **Tools are annotated destructive unless marked otherwise.** `destructiveHint` now defaults to `true` for every non-read-only tool; create/install/add tools are explicitly additive.
+- **`create_media` with `file_path` reads only media.** Dot-files and dot-directories, files inside `WPX_HOME`, files with no extension, `.json`, `.xml`, keys and devices are refused; symlinks are judged by their target; `WPX_UPLOAD_ROOTS` optionally restricts reads to listed directories.
+- Companion plugin: **creating a snippet or changing its code requires `edit_plugins`**, so `DISALLOW_FILE_EDIT` switches it off. Admin-token requests cannot activate snippets.
+- Companion plugin: **draft preview links last one hour** (was six) and are stored only as a keyed hash.
+- Companion plugin: the text domain is `wpxmcp-helper`, matching the plugin slug.
+
+### Fixed — security
+
+- A `_method` override hidden behind PHP's parameter-name mangling (`.method`, ` _method`, `_method[`) is recognised everywhere, including on read-only sites.
+- Routes that climb out of the REST API (`..`, encoded dot segments, backslashes) and a caller-supplied `rest_route` are refused.
+- Responses are read through a 32 MiB cap; the Worker's body cap now holds without a `Content-Length`.
+- Network errors no longer echo header values.
+- `get_page_html`, `security_audit`, `seo_site_check`, `check_links`, `check_accessibility` and `validate_theme_json` no longer use regular expressions that a hostile page could make run for seconds or minutes; pages are scanned in linear time, and deeply nested markup can no longer overflow the stack.
+- Custom site headers (Cloudflare Access tokens and the like) are not sent on a plain-http hop of an https site.
+- Companion plugin SQL: `SLEEP`, `BENCHMARK`, `GET_LOCK` and similar are refused; file-access and stacked-statement checks hold under both backslash-escape readings; a `LIMIT` inside a subquery no longer switches the row cap off; a statement timeout applies; `user_pass` and `user_activation_key` are redacted; read-only mode fails closed.
+- Companion plugin WP-CLI: `user meta` cannot read session tokens or application passwords or write capabilities; role changes need `promote_user` and cannot demote yourself or the last administrator; `search-replace` unserialises without instantiating classes and skips protected options; a failed plugin or theme install is reported as a failure.
+- Companion plugin admin tokens: the forbidden-screen list is enforced in the plugin as well as the server (plugins, themes, users, import/export, updates, the snippet screen); tokens work only under `/wp-admin/`; protected options cannot be changed through a token-authenticated settings save.
+- Protected options: names that are empty or contain non-ASCII characters (which MySQL's collation could fold onto a protected name) are refused; `initial_db_version`, `db_upgraded`, `uninstall_plugins` and `recently_activated` are protected; settings backups and preview tokens are not readable through `get_option`.
+- The profiler token requires a super admin on multisite and works on `GET`/`HEAD` only.
+
+### Fixed
+
+- **`publish_draft_theme` publishes in place** when the draft was cloned from the active theme: the live directory keeps its name, so menus, widgets, theme mods and Site Editor customisations stay attached. Theme files are written atomically and opcache is invalidated. Only the three newest backups are kept.
+- **`submit_admin_form` re-posts what a browser would**: multi-line textareas keep their line breaks, unchecking a checkbox posts its hidden fallback rather than `false`, every selected option of a multi-select is sent, disabled and reset controls are not, and the primary submit button is.
+- Pages containing `İ` no longer shift parsed offsets (lost form fields, swallowed markup).
+- `get_page_html` reads `<meta>` tags whatever the attribute order or quoting, and counts `alt=""` as decorative rather than missing (`audit_content` too).
+- `code_snippet` update no longer moves a snippet to "everywhere", and reports that changed code is disabled until reviewed.
+- `purge_cache` for one URL works when the configured host differs from the site's `home`, and on subdirectory installs.
+- `security_audit` no longer treats `10.example.com` as a local site; a scaffolded theme named `wp` no longer redeclares core functions.
+- A crash in a tool is logged to stderr instead of ending the stdio server silently.
+
+### Added
+
+- `audit/run5.mjs` — a live hardening suite: each guard is attacked through the tool and then against the plugin directly. `npm run audit` now runs five suites.
+- `uninstall.php` — deleting the plugin removes its options, transients, user meta and draft/backup theme directories (define `WPXMCP_KEEP_DATA` to keep them).
+- A durable Worker audit trail: with a `WPX_AUDIT` KV binding, entries are written per key and read back by `get_audit_log`.
+- `npm audit --omit=dev --audit-level=high` in CI; GitHub Actions pinned by commit.
+
+### Dependencies
+
+- `@modelcontextprotocol/server` and `/client` 2.6, `undici` 7.30.5, `zod` 4.6, wrangler 4.177 — `npm audit` reports 0 vulnerabilities (was 11).
+
+### Verified on WordPress 7.2
+
+- Six core abilities (three new in 7.2) are discovered and run; the comments `status` parameter (now an array) accepts every form the tools send; revision `meta` as `[]` is handled; `NO_BACKSLASH_ESCAPES` being disabled by core matches the SQL lexer's default reading. Scaffolded themes and the plugin declare `Tested up to: 7.2`.
+
 ## [2.0.0] — 2026-09-15
 
 A protocol migration, 33 new tools, 11 new playbooks, and a line-by-line audit of the server and the companion plugin. **Update the companion plugin together with the server**: the new plugin-backed tools call routes a 1.0.0 plugin does not have, and say so when they meet one.

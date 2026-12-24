@@ -6,7 +6,7 @@
 [![CI](https://github.com/alokemajumder/wpxmcp/actions/workflows/ci.yml/badge.svg)](https://github.com/alokemajumder/wpxmcp/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![MCP 2026-07-28](https://img.shields.io/badge/MCP-2026--07--28-black.svg)](https://modelcontextprotocol.io/specification/2026-07-28)
-[![WordPress 6.0–7.1](https://img.shields.io/badge/WordPress-6.0%E2%80%937.1-21759b.svg)](https://wordpress.org)
+[![WordPress 6.0–7.2](https://img.shields.io/badge/WordPress-6.0%E2%80%937.2-21759b.svg)](https://wordpress.org)
 
 **150 tools · 20 playbooks · stdio + remote · many sites, one server · MIT · no subscription, no usage cap**
 
@@ -16,7 +16,7 @@
 
 I run several WordPress sites, and I wanted an AI agent to do the real work on them — not just draft a post, but find out why a page is slow, fix a meta description in Rank Math, check whether a plugin update broke the checkout, tidy a bloated options table.
 
-**The official route stopped short.** The [WordPress MCP Adapter](https://github.com/WordPress/mcp-adapter) is the right long-term idea, but it can only expose what something has registered as an *ability* — and out of the box core registers three, all read-only. It is one endpoint per site, it has to be installed on every site, and nothing in it tells you why a page is slow or whether your site is exposed.
+**The official route stopped short.** The [WordPress MCP Adapter](https://github.com/WordPress/mcp-adapter) is the right long-term idea, but it can only expose what something has registered as an *ability* — and out of the box core registers six (as of WordPress 7.2), all read-only. It is one endpoint per site, it has to be installed on every site, and nothing in it tells you why a page is slow or whether your site is exposed.
 
 **The commercial route came with a meter.** The hosted and plugin-based MCPs that *can* do more charge per site or per seat, cap how many requests or actions you get, and hold your credentials on their servers. For a handful of sites managed every day, the limits arrived before the work was done — and I could not read, fix or extend the thing I was paying for.
 
@@ -45,33 +45,47 @@ It read the **rendered page** instead of trusting a `200`, found the stale cache
 
 ---
 
-## Why wpxmcp
+## How wpxmcp is different
+
+Most WordPress MCP servers are one of three things: a thin wrapper over the REST API, a plugin that turns one site into one MCP endpoint, or a hosted service with a meter. wpxmcp is none of those. **It is a remote MCP server you own, that operates many sites the way an experienced administrator would — and proves what it did.**
+
+### What you get here and nowhere else in one package
+
+1. **It diagnoses, it does not just edit.** `profile_url` gives per-request queries with the plugin and `file:line` that issued them, duplicate queries, external HTTP calls and the template that rendered the page. `tail_error_log` groups fatals by the plugin responsible. `security_audit` probes from outside and checks every installed plugin against the WPVulnerability database. `inspect_options` and `inspect_database` attribute bloat to whoever left it. The other servers can change a post; they cannot tell you *why the page is slow*.
+2. **It operates any installed plugin, even one with no API.** `inspect_plugin` maps what a plugin exposes; `update_plugin_settings` writes through WordPress's own settings save so the plugin's sanitiser runs; `admin_page` and `submit_admin_form` read and submit real wp-admin screens as the administrator — previewed, diffed, backed up, with one-call undo.
+3. **It verifies outcomes.** After a change it reads the *rendered* page, not the status code — which is how it finds the stale cache, then purges WP Rocket, LiteSpeed, W3TC, SiteGround, Kinsta or WP Engine and checks again.
+4. **Its guardrails are enforced twice and tested to refuse.** Every destructive path previews and returns a single-use, argument-bound `confirm_token`. The same rules are enforced again inside the companion plugin, because the plugin's routes are reachable by anything holding the site's credentials. The escape hatches (`rest_api`, `run_wp_cli`, SQL, admin forms) cannot be used to walk around the dedicated tools — and [`audit/run5.mjs`](audit/run5.mjs) attacks each of those seams against a live WordPress on every release.
+5. **One server, every site, your account.** One deployment on your own Cloudflare account (or `node dist/index.js` on a laptop) drives a whole fleet. Credentials sit in Worker Secrets — not on each laptop, not on a vendor's servers. `fleet_report` checks every site in one call.
+6. **The site needs nothing installed for 113 of the 150 tools.** The companion plugin is optional and only adds what WordPress core has no API for at all.
+7. **No meter.** MIT-licensed, no subscription, no request quota, no telemetry.
 
 ### It is not reinventing the wheel
 
-wpxmcp is built on what WordPress already ships: the **REST API**, **Application Passwords** and the **Abilities API** (it is a client of `wp-abilities/v1`, so plugin-registered abilities just work). When a plugin offers its own REST route or ability, wpxmcp uses it — so the plugin's validation, hooks and cache invalidation run. It falls back in order: ability → REST → the plugin's own settings save → WP-CLI → guarded SQL. The optional companion plugin only adds what core has **no API for at all**: logs, profiling, theme files, WP-CLI, SQL, admin screens.
+wpxmcp is built on what WordPress already ships: the **REST API**, **Application Passwords** and the **Abilities API** (it is a client of `wp-abilities/v1`, so plugin-registered abilities just work). When a plugin offers its own REST route or ability, wpxmcp uses it — so the plugin's validation, hooks and cache invalidation run. It falls back in order: ability → REST → the plugin's own settings save → WP-CLI → guarded SQL.
 
-### Compared with the official MCP Adapter
+### Side by side
 
-| | WordPress MCP Adapter | wpxmcp |
-| --- | --- | --- |
-| What the agent can do | Whatever plugins registered as abilities | 150 tools on day one, **plus** every registered ability |
-| Sites per connection | One | **Many** — one server, one connection |
-| Install on each site | Required | Optional (113 tools need nothing on the site) |
-| Diagnostics, profiling, security, SEO, fleet | — | ✅ |
-| Guardrails (dry-run, drafts, confirm tokens) | Up to each ability | ✅ built in |
+| | Official [MCP Adapter](https://github.com/WordPress/mcp-adapter) | Stdio REST wrappers | Commercial hosted MCPs | **wpxmcp** |
+| --- | --- | --- | --- | --- |
+| What the agent can do | Abilities that something registered (core: six, read-only) | CRUD on posts, media, users | Broad, vendor-defined | **150 tools + every registered ability** |
+| Sites per connection | One | Usually one | Many | **Many** |
+| Install on each site | Required | No | Required | **Optional** |
+| Remote, with central credentials | On the site itself | No — per laptop | Vendor's servers | **Your Cloudflare account** |
+| Diagnostics: profiling, error log, security, database | — | — | Varies | **Yes** |
+| Operate plugin settings and wp-admin screens | — | — | Varies | **Yes, previewed and undoable** |
+| Preview + confirm before destruction | Up to each ability | Rarely | Varies | **Built in, enforced on both sides** |
+| Cost and limits | Free | Free | Subscription, quotas | **Free, no cap** |
+| Can you read and change it | Yes (GPL) | Yes | No | **Yes (MIT)** |
 
-They are complementary: install the adapter if you like, and wpxmcp will call the same abilities.
+"—" means the project does not document the capability. Named projects, sources and the date each fact was checked are in **[docs/COMPARISON.md](docs/COMPARISON.md)**.
 
-### Compared with commercial plugin-based MCPs
+The official adapter is complementary, not a rival: install it if you like, and wpxmcp calls the same abilities.
 
-| | Typical commercial MCP | wpxmcp |
-| --- | --- | --- |
-| Price | Per site / per seat, monthly | **Free** |
-| Usage | Request or action quotas | **No cap** |
-| Where credentials live | Vendor's servers, or inside the site | **Your** Cloudflare account or your machine |
-| Can you read and change it | No | **Yes — MIT** |
-| Lock-in | Their plugin, their dashboard | Standard MCP, standard WordPress APIs |
+### When to pick something else
+
+- You only need plugin-registered abilities on one WordPress 7.x site → the official MCP Adapter.
+- One site, one laptop, posts and pages only → any small stdio server is enough.
+- You want a vendor to call and an SLA → a commercial service.
 
 ### The power of open source, in practice
 
@@ -123,8 +137,11 @@ They are complementary: install the adapter if you like, and wpxmcp will call th
 
 - New content is a **draft**; deletes go to the **trash**.
 - Bulk edits, SQL, search-replace, settings changes and form submissions **preview first** and return a single-use `confirm_token` bound to those exact arguments.
-- Theme work happens in a **sandboxed copy**; publishing backs up the previous theme.
-- Protected options, path traversal, stacked SQL, off-site fetches and private-network requests are **refused** — at the server *and* in the plugin.
+- The escape hatches are held to the same rules: `rest_api` confirms every `DELETE` and every write to users, plugins, themes, settings and application passwords, and refuses writes to the companion plugin's routes; `run_wp_cli` confirms commands that delete, overwrite or grant.
+- Theme work happens in a **sandboxed copy**; publishing backs up the previous theme and keeps the theme's identity, so menus, widgets and Site Editor customisations stay attached.
+- Protected options, path traversal, stacked or blocking SQL, off-site fetches and private-network requests are **refused** — at the server *and* in the plugin.
+- Credentials are **never sent over plain `http://`** to a public host, and `create_media` reads only media files from disk — never dot-files, keys or the server's own config.
+- Code snippets are created **disabled**; only a human with `edit_plugins` can switch one on, in wp-admin.
 - Every sensitive action is written to an **append-only audit log**, locally and on the site.
 
 ---
@@ -156,13 +173,13 @@ Connect any client:
 }
 ```
 
-It speaks **MCP 2026-07-28** (stateless, no handshake) and still serves clients on 2025-era revisions from the same endpoint. The free tier covers 100,000 requests a day. **[Full walkthrough →](docs/DEPLOY_CLOUDFLARE.md)**
+The token must be at least 32 characters; a shorter one is refused. It speaks **MCP 2026-07-28** (stateless, no handshake) and still serves clients on 2025-era revisions from the same endpoint — the same stateless, fresh-server-per-request design Cloudflare's [remote MCP guide](https://developers.cloudflare.com/agents/model-context-protocol/guides/remote-mcp-server/) describes. The free tier covers 100,000 requests a day. **[Full walkthrough →](docs/DEPLOY_CLOUDFLARE.md)**
 
 ## Or run it locally
 
 ```bash
 git clone https://github.com/alokemajumder/wpxmcp.git
-cd wpxmcp && npm install && npm run build
+cd wpxmcp && npm install && npm run build     # Node 22 or newer
 npm run doctor          # checks reachability, auth, capabilities, plugin
 ```
 
@@ -202,9 +219,9 @@ The other 37 do things **core WordPress has no API for**: reading the error log,
 
 ## Status
 
-**v2.0.0.** CI on Node 20, 22 and 24, PHP 7.4 and 8.3, with the Worker build verified on every push.
+**v2.1.0.** CI on Node 22, 24 and 26, PHP 7.4, 8.3 and 8.6, with the Worker build verified on every push.
 
-Every release is verified against a **live WordPress 7.1**, not only unit-tested: the full tool surface exercised over stdio and over HTTP, on both the 2026-07-28 and 2025-era protocols, with every guardrail confirmed to refuse. The suites are in [`audit/`](audit/) and re-runnable against any throwaway WordPress.
+Every release is verified against a **live WordPress 7.2**, not only unit-tested: the full tool surface exercised over stdio and over HTTP, on both the 2026-07-28 and 2025-era protocols, with every guardrail confirmed to refuse — through the tools and against the plugin directly. Plugin and server are checked against the WordPress 7.2 source and field guide (PHP 7.4–8.6). The suites are in [`audit/`](audit/) and re-runnable against any throwaway WordPress.
 
 Issues and pull requests are read. Especially welcome: playbooks for plugins you know well, and adapters for more cache, backup and SEO plugins. If wpxmcp saves you time, **a star helps other people find it.**
 

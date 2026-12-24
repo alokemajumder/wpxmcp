@@ -116,6 +116,44 @@ class WPXMCP_Fields {
 	}
 
 	/**
+	 * Normalise a `choices` list to value/label pairs.
+	 *
+	 * Accepts the documented shape ({value, label}) and the shorthand people
+	 * actually send — a list of plain strings, or a value => label map. Without
+	 * this a bare string reached the renderer and threw a TypeError on PHP 8,
+	 * taking the edit screen of that post type down with it.
+	 *
+	 * @param mixed $raw Choices as supplied.
+	 * @return array
+	 */
+	private static function sanitize_choices( $raw ) {
+		$choices = array();
+		if ( ! is_array( $raw ) ) {
+			return $choices;
+		}
+		$is_list = array_keys( $raw ) === range( 0, count( $raw ) - 1 );
+		foreach ( $raw as $key => $choice ) {
+			if ( is_array( $choice ) ) {
+				$value = isset( $choice['value'] ) && is_scalar( $choice['value'] ) ? (string) $choice['value'] : '';
+				$label = isset( $choice['label'] ) && is_scalar( $choice['label'] ) ? (string) $choice['label'] : $value;
+			} elseif ( is_scalar( $choice ) ) {
+				$value = $is_list ? (string) $choice : (string) $key;
+				$label = (string) $choice;
+			} else {
+				continue;
+			}
+			if ( '' === $value && '' === $label ) {
+				continue;
+			}
+			$choices[] = array(
+				'value' => sanitize_text_field( $value ),
+				'label' => sanitize_text_field( $label ),
+			);
+		}
+		return $choices;
+	}
+
+	/**
 	 * Register or replace a group.
 	 *
 	 * @param WP_REST_Request $request Request.
@@ -184,13 +222,7 @@ class WPXMCP_Fields {
 			);
 
 			if ( in_array( $type, array( 'select', 'radio', 'checkbox' ), true ) ) {
-				$choices = array();
-				foreach ( (array) ( $field['choices'] ?? array() ) as $choice ) {
-					$choices[] = array(
-						'value' => sanitize_text_field( (string) ( $choice['value'] ?? '' ) ),
-						'label' => sanitize_text_field( (string) ( $choice['label'] ?? $choice['value'] ?? '' ) ),
-					);
-				}
+				$choices = self::sanitize_choices( $field['choices'] ?? array() );
 				if ( empty( $choices ) ) {
 					$errors[] = sprintf( 'Field "%s" is a %s but has no `choices`.', $field_key, $type );
 					continue;
@@ -219,7 +251,7 @@ class WPXMCP_Fields {
 						'key'   => $sub_key,
 						'label' => sanitize_text_field( (string) ( $sub['label'] ?? $sub_key ) ),
 						'type'  => $sub_type,
-						'choices' => isset( $sub['choices'] ) ? (array) $sub['choices'] : null,
+						'choices' => isset( $sub['choices'] ) ? self::sanitize_choices( $sub['choices'] ) : null,
 					);
 				}
 				if ( empty( $subs ) ) {
@@ -570,7 +602,7 @@ JS;
 
 			case 'select':
 				printf( '<select id="%s" name="%s">', esc_attr( $id ), esc_attr( $name ) );
-				echo '<option value="">' . esc_html__( '— Select —', 'wpxmcp' ) . '</option>';
+				echo '<option value="">' . esc_html__( '— Select —', 'wpxmcp-helper' ) . '</option>';
 				foreach ( (array) ( $field['choices'] ?? array() ) as $choice ) {
 					printf(
 						'<option value="%s" %s>%s</option>',
@@ -633,11 +665,11 @@ JS;
 				printf(
 					'<button class="button wpxmcp-media-select" data-target="%s" data-multiple="%d" data-title="%s">%s</button> ',
 					esc_attr( $id ), (int) $multiple, esc_attr( $field['label'] ),
-					esc_html( 'gallery' === $field['type'] ? __( 'Select images', 'wpxmcp' ) : __( 'Select image', 'wpxmcp' ) )
+					esc_html( 'gallery' === $field['type'] ? __( 'Select images', 'wpxmcp-helper' ) : __( 'Select image', 'wpxmcp-helper' ) )
 				);
 				printf(
 					'<button class="button-link wpxmcp-media-clear" data-target="%s">%s</button>',
-					esc_attr( $id ), esc_html__( 'Clear', 'wpxmcp' )
+					esc_attr( $id ), esc_html__( 'Clear', 'wpxmcp-helper' )
 				);
 				break;
 
@@ -651,7 +683,7 @@ JS;
 						$sub_field = array_merge( array( 'description' => '', 'placeholder' => '', 'default' => '', 'required' => false ), $sub );
 						$this->render_field( $sub_field, $row[ $sub['key'] ] ?? '', sprintf( '%s[%d][%s]', $name, $index, $sub['key'] ) );
 					}
-					echo '<button class="button-link wpxmcp-repeater-remove" style="color:#d63638">' . esc_html__( 'Remove row', 'wpxmcp' ) . '</button>';
+					echo '<button class="button-link wpxmcp-repeater-remove" style="color:#d63638">' . esc_html__( 'Remove row', 'wpxmcp-helper' ) . '</button>';
 					echo '</div>';
 				}
 				echo '</div>';
@@ -663,11 +695,11 @@ JS;
 					$sub_field = array_merge( array( 'description' => '', 'placeholder' => '', 'default' => '', 'required' => false ), $sub );
 					$this->render_field( $sub_field, '', sprintf( '%s[__INDEX__][%s]', $name, $sub['key'] ) );
 				}
-				echo '<button class="button-link wpxmcp-repeater-remove" style="color:#d63638">' . esc_html__( 'Remove row', 'wpxmcp' ) . '</button>';
+				echo '<button class="button-link wpxmcp-repeater-remove" style="color:#d63638">' . esc_html__( 'Remove row', 'wpxmcp-helper' ) . '</button>';
 				echo '</div>';
 				echo '</script>';
 
-				echo '<button class="button wpxmcp-repeater-add">' . esc_html__( 'Add row', 'wpxmcp' ) . '</button>';
+				echo '<button class="button wpxmcp-repeater-add">' . esc_html__( 'Add row', 'wpxmcp-helper' ) . '</button>';
 				echo '</div>';
 				break;
 
@@ -814,8 +846,8 @@ JS;
 		}
 
 		add_options_page(
-			__( 'Site Fields', 'wpxmcp' ),
-			__( 'Site Fields', 'wpxmcp' ),
+			__( 'Site Fields', 'wpxmcp-helper' ),
+			__( 'Site Fields', 'wpxmcp-helper' ),
 			'manage_options',
 			'wpxmcp-fields',
 			array( $this, 'render_settings_page' )
@@ -852,10 +884,10 @@ JS;
 					update_option( $field['key'], $this->sanitize_value( $field, $raw ) );
 				}
 			}
-			echo '<div class="notice notice-success is-dismissible"><p>' . esc_html__( 'Settings saved.', 'wpxmcp' ) . '</p></div>';
+			echo '<div class="notice notice-success is-dismissible"><p>' . esc_html__( 'Settings saved.', 'wpxmcp-helper' ) . '</p></div>';
 		}
 
-		echo '<div class="wrap"><h1>' . esc_html__( 'Site Fields', 'wpxmcp' ) . '</h1>';
+		echo '<div class="wrap"><h1>' . esc_html__( 'Site Fields', 'wpxmcp-helper' ) . '</h1>';
 		echo '<form method="post">';
 		wp_nonce_field( 'wpxmcp_save_settings', 'wpxmcp_settings_nonce' );
 

@@ -1,6 +1,6 @@
 {
   "name": "wpxmcp",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "description": "MCP server for managing self-hosted WordPress sites — content, taxonomies, media, users, comments, plugins, themes, menus, widgets, design and SQL. Multi-site.",
   "type": "module",
   "bin": {
@@ -13,7 +13,7 @@
     "README.md"
   ],
   "engines": {
-    "node": ">=20"
+    "node": ">=22"
   },
   "scripts": {
     "build": "npm run bundle:skills && tsc",
@@ -28,7 +28,7 @@
     "cf:deploy": "wrangler deploy",
     "cf:tail": "wrangler tail",
     "prepublishOnly": "npm run build",
-    "audit": "node audit/run.mjs && node audit/run2.mjs && node audit/run3.mjs && node audit/run4.mjs",
+    "audit": "node audit/run.mjs && node audit/run2.mjs && node audit/run3.mjs && node audit/run4.mjs && node audit/run5.mjs",
     "audit:worker": "node audit/worker.mjs",
     "docs:tools": "node scripts/gen-tools-doc.mjs"
   },
@@ -41,14 +41,14 @@
   ],
   "license": "MIT",
   "dependencies": {
-    "@modelcontextprotocol/server": "^2.0.0",
-    "undici": "^7.2.0",
-    "zod": "^4.6.5"
+    "@modelcontextprotocol/server": "^2.6.0",
+    "undici": "^7.30.5",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^5.20260823.1",
-    "@modelcontextprotocol/client": "^2.0.0",
-    "@types/node": "^26.4.0",
+    "@modelcontextprotocol/client": "^2.6.0",
+    "@types/node": "^22.0.0",
     "tsx": "^4.19.2",
     "typescript": "^5.7.2",
     "wrangler": "^4.131.0"
