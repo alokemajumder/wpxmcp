@@ -143,6 +143,7 @@ export function themeTools(ctx: ToolContext) {
 
     defineTool({
       name: "install_theme",
+      destructive: false,
       title: "Install a theme",
       description: "Install a theme from the WordPress.org repository by slug. Does not activate it — use activate_theme, or the draft workflow, afterwards.",
       schema: {
@@ -183,7 +184,7 @@ export function themeTools(ctx: ToolContext) {
         }
         let res: Response;
         try {
-          res = await fetch(url, { headers: { "User-Agent": "wpxmcp/2.0" }, signal: AbortSignal.timeout(20_000) });
+          res = await fetch(url, { headers: { "User-Agent": "wpxmcp/2.1" }, signal: AbortSignal.timeout(20_000) });
         } catch (e: any) {
           // "fetch failed" alone says nothing; name the service and the underlying cause.
           const cause = e?.name === "TimeoutError" ? "timed out after 20s" : e?.cause?.code ?? e?.message ?? String(e);
@@ -225,6 +226,7 @@ export function themeTools(ctx: ToolContext) {
 
     defineTool({
       name: "create_draft_theme",
+      destructive: false,
       title: "Create a draft theme",
       description:
         "Clone an installed theme into an isolated draft copy that you can edit freely without touching the live site. Every theme edit should go through a draft: write files, preview them on a private tokenised URL, then publish_draft_theme when you are happy (which backs up the previous theme first). Omit `from_theme` to clone the currently active theme.",
@@ -245,6 +247,7 @@ export function themeTools(ctx: ToolContext) {
 
     defineTool({
       name: "create_classic_theme",
+      destructive: false,
       title: "Scaffold a classic theme",
       description:
         "Scaffold a complete classic PHP theme styled with Tailwind, as a draft. Classic templates with utility classes are far more reliable to generate and to review than nested block markup — the output is readable, diffable and predictable. The scaffold includes style.css, functions.php, header/footer, index, single, page, archive, 404, search, comments, a theme.css holding the design tokens (colors, fonts, radii) that every template reuses, and a Tailwind CDN setup wired to those tokens.",

@@ -19,6 +19,57 @@ function processKey(): string {
   return cachedProcessKey;
 }
 
+/**
+ * What `file_path` may read. The path comes from a model that may be acting on
+ * text it read on a web page, and the file ends up at a public URL — so this is
+ * the line between "upload my screenshot" and "publish my SSH key".
+ *
+ *  - nothing inside a dot-directory, and no dotfile: ~/.ssh, ~/.aws, ~/.config,
+ *    .env, .git and this server's own home are all hidden by convention;
+ *  - only media and document types WordPress accepts, judged from the real
+ *    file's extension — a key, a database or an extensionless file is refused;
+ *  - when WPX_UPLOAD_ROOTS is set, only files under one of those directories.
+ */
+const LOCAL_UPLOAD_BLOCKED_EXT = new Set([".json", ".xml"]);
+
+function isInside(dir: string, file: string): boolean {
+  const rel = path.relative(dir, file);
+  return rel !== "" && !rel.startsWith("..") && !path.isAbsolute(rel);
+}
+
+function realOrSelf(p: string): string {
+  try {
+    return fs.realpathSync(p);
+  } catch {
+    return path.resolve(p);
+  }
+}
+
+export function assertUploadable(resolved: string) {
+  const refuse = (why: string): never => {
+    throw new Error(`"${resolved}" was not read: ${why} file_path is for media and documents you mean to publish — use \`url\` or \`base64_data\` for anything else.`);
+  };
+
+  if (isInside(realOrSelf(WPX_HOME), resolved)) refuse("it is inside this server's own data directory.");
+  if (resolved.split(path.sep).some((segment) => segment.startsWith(".") && segment.length > 1)) {
+    refuse("hidden files and anything inside a dot-directory (.ssh, .aws, .config, .env, .git…) are never uploaded.");
+  }
+
+  const ext = path.extname(resolved).toLowerCase();
+  if (!ext || LOCAL_UPLOAD_BLOCKED_EXT.has(ext) || guessMimeType(resolved, "") === "") {
+    refuse(`"${ext || "no extension"}" is not an image, audio, video, font or document type.`);
+  }
+
+  const roots = (process.env.WPX_UPLOAD_ROOTS ?? "")
+    .split(path.delimiter)
+    .map((r) => r.trim())
+    .filter(Boolean)
+    .map((r) => realOrSelf(r === "~" || r.startsWith("~/") ? path.join(os.homedir(), r.slice(1)) : r));
+  if (roots.length && !roots.some((root) => isInside(root, resolved))) {
+    refuse("it is outside the directories listed in WPX_UPLOAD_ROOTS.");
+  }
+}
+
 function ensureHome(): string {
   if (!fs.existsSync(WPX_HOME)) fs.mkdirSync(WPX_HOME, { recursive: true, mode: 0o700 });
   return WPX_HOME;
@@ -72,18 +123,29 @@ export function installNodePlatform(): Platform {
       return out;
     },
 
-    readLocalFile(filePath: string) {
-      const resolved = filePath === "~" || filePath.startsWith("~/")
+    readLocalFile(filePath: string, maxBytes = 128 * 1024 * 1024) {
+      const requested = filePath === "~" || filePath.startsWith("~/")
         ? path.join(os.homedir(), filePath.slice(1))
         : path.resolve(filePath);
 
-      if (!fs.existsSync(resolved)) {
+      if (!fs.existsSync(requested)) {
         throw new Error(
-          `No file at "${resolved}". file_path is read by the machine running this MCP server, so it must be a path on that machine — for a Mac screenshot that is typically "~/Desktop/Screenshot 2026-08-23 at 2.29.04 PM.png". Quote paths containing spaces.`
+          `No file at "${requested}". file_path is read by the machine running this MCP server, so it must be a path on that machine — for a Mac screenshot that is typically "~/Desktop/Screenshot 2026-08-23 at 2.29.04 PM.png". Quote paths containing spaces.`
         );
       }
+      // Everything below judges the real file, so a symlink in an allowed place
+      // cannot stand in for a key or a credentials file somewhere else.
+      const resolved = fs.realpathSync(requested);
       const stat = fs.statSync(resolved);
       if (stat.isDirectory()) throw new Error(`"${resolved}" is a directory, not a file.`);
+      // A device or FIFO would block the event loop, or never end.
+      if (!stat.isFile()) throw new Error(`"${resolved}" is not a regular file, so it was not read.`);
+
+      assertUploadable(resolved);
+
+      if (stat.size > maxBytes) {
+        throw new Error(`That file is ${(stat.size / 1024 / 1024).toFixed(1)} MB, above the ${maxBytes / 1024 / 1024} MB ceiling.`);
+      }
 
       return {
         data: new Uint8Array(fs.readFileSync(resolved)),

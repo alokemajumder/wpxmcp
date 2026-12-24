@@ -1,3 +1,4 @@
+import { imageAltSummary } from "../lib/html-scan.js";
 import { z } from "zod";
 import { defineTool, ok, siteIdSchema, stripHtml, unwrap, wordCount, type ToolContext } from "../lib/tooling.js";
 import { applyEdits, extractSeo, type EditOp } from "../lib/content-utils.js";
@@ -67,7 +68,10 @@ export function bulkTools(ctx: ToolContext) {
         // Collect the target set.
         let items: any[] = [];
         if (args.filter?.ids?.length) {
-          for (const id of args.filter.ids.slice(0, args.limit)) {
+          if (args.filter.ids.length > args.limit) {
+            throw new Error(`${args.filter.ids.length} ids were given but \`limit\` is ${args.limit}. Raise \`limit\` or send fewer ids — nothing is dropped silently.`);
+          }
+          for (const id of args.filter.ids) {
             try {
               const res = await client.get<any>(`${route}/${id}`, { context: "edit" });
               items.push(res.data);
@@ -228,9 +232,8 @@ export function bulkTools(ctx: ToolContext) {
           }
           const h1s = (content.match(/<h1\b/gi) ?? []).length;
           if (h1s > 0) issues.push(`${h1s} h1 element(s) inside the body — the theme normally renders the only h1 from the title`);
-          const imgs = content.match(/<img\b[^>]*>/gi) ?? [];
-          const missingAlt = imgs.filter((t) => !/\balt\s*=\s*["'][^"']+["']/i.test(t)).length;
-          if (missingAlt) issues.push(`${missingAlt} of ${imgs.length} inline images have no alt text`);
+          const alt = imageAltSummary(content);
+          if (alt.missing) issues.push(`${alt.missing} of ${alt.total} inline images have no alt attribute`);
           if (title.length > 60) issues.push(`title is ${title.length} characters — search results usually truncate past ~60`);
 
           if (item.slug) {

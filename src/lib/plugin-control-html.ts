@@ -4,7 +4,8 @@
  * labels. No DOM and no dependencies — it runs on Workers, reusing the tolerant
  * tokenizer from themedev-html.
  */
-import { parseHtml, textContent, type HtmlElement } from "./themedev-html.js";
+import { parseHtml, textContent, decodeHtmlEntities, type HtmlElement } from "./themedev-html.js";
+import { asciiLower } from "./html-scan.js";
 
 export interface AdminField {
   name: string;
@@ -18,6 +19,10 @@ export interface AdminField {
   /** A password/file field is sensitive or unsubmittable and is flagged. */
   sensitive?: boolean;
   file?: boolean;
+  /** A disabled control is shown but never posted, as in a browser. */
+  disabled?: boolean;
+  /** Every selected value of a <select multiple>. */
+  values?: string[];
 }
 
 export interface AdminForm {
@@ -28,6 +33,8 @@ export interface AdminForm {
   has_nonce: boolean;
   fields: AdminField[];
   submit_buttons: string[];
+  /** The primary submit button's name and value, which a browser posts when it is clicked. */
+  submit?: { name: string; value: string };
   /** Named controls counted directly in the form's source (outside script/style). */
   raw_control_count: number;
   /** Named controls the parser attributed to the form. */
@@ -51,7 +58,7 @@ export const VOLATILE_FIELDS = new Set(["_wpnonce", "_wp_http_referer", "_wp_ori
  * start (an unclosed form is implicitly ended by the next one), or end of document.
  */
 export function formRanges(html: string, formEls: HtmlElement[]): Array<[number, number]> {
-  const lower = html.toLowerCase();
+  const lower = asciiLower(html);
   const skip: Array<[number, number]> = [];
   const rawRe = /<(script|style|template|textarea)\b[^>]*>/g;
   for (let m = rawRe.exec(lower); m; m = rawRe.exec(lower)) {
@@ -118,7 +125,7 @@ function descriptionFor(el: HtmlElement): string | undefined {
   return walk(cell);
 }
 
-const SENSITIVE = /(pass|secret|token|api[_-]?key|license|private[_-]?key)/i;
+const SENSITIVE = /(pass|pwd|secret|token|nonce|credential|api[_-]?key|(^|[_\-\[])key($|[_\-\]])|license|private[_-]?key)/i;
 
 export function parseAdminStructure(html: string, opts: { maxSummary?: number } = {}): AdminStructure {
   const doc = parseHtml(html);
@@ -171,7 +178,7 @@ export function parseAdminStructure(html: string, opts: { maxSummary?: number } 
   const formEls = elements.filter((e) => e.tag === "form");
   const ranges = formRanges(html, formEls);
   const selectEnds = new Map<HtmlElement, number>();
-  const lowerHtml = html.toLowerCase();
+  const lowerHtml = asciiLower(html);
   for (const e of elements) {
     if (e.tag !== "select") continue;
     const close = lowerHtml.indexOf("</select", e.start + 1);
@@ -190,6 +197,7 @@ export function parseAdminStructure(html: string, opts: { maxSummary?: number } 
     });
     const fields: AdminField[] = [];
     const submitButtons: string[] = [];
+    let primarySubmit: { name: string; value: string } | undefined;
     const radioSeen = new Map<string, number>(); // name → index in fields
 
     for (const c of controls) {
@@ -199,8 +207,13 @@ export function parseAdminStructure(html: string, opts: { maxSummary?: number } 
       if (c.tag === "button" || rawType === "submit" || rawType === "button") {
         const t = (c.tag === "button" ? textContent(c).trim() : c.attrs.value) || "Submit";
         if (rawType === "submit" || c.tag === "button") submitButtons.push(t.slice(0, 80));
+        const isSubmit = rawType === "submit" || (c.tag === "button" && (c.attrs.type ?? "submit").toLowerCase() === "submit");
+        if (isSubmit && name && !("disabled" in c.attrs) && (name === "submit" || /(^|\s)button-primary(\s|$)/.test(c.attrs.class ?? ""))) {
+          if (!primarySubmit || name === "submit") primarySubmit = { name, value: c.attrs.value ?? "" };
+        }
         continue;
       }
+      if (rawType === "reset" || rawType === "image") continue;
       if (!name) continue;
 
       if (rawType === "radio") {
@@ -241,16 +254,26 @@ export function parseAdminStructure(html: string, opts: { maxSummary?: number } 
           label: textContent(o).trim(),
           selected: "selected" in o.attrs,
         }));
-        const sel = field.options.find((o) => o.selected) ?? field.options[0];
-        field.value = sel?.value ?? "";
+        if ("multiple" in c.attrs) {
+          field.values = field.options.filter((o) => o.selected).map((o) => o.value);
+          field.value = field.values[0] ?? "";
+        } else {
+          const sel = field.options.find((o) => o.selected) ?? field.options[0];
+          field.value = sel?.value ?? "";
+        }
       } else if (c.tag === "textarea") {
-        field.value = textContent(c);
+        // The raw text, line breaks included: this value is posted back unchanged
+        // whenever another field on the screen is edited.
+        const open = lowerHtml.indexOf(">", c.start);
+        const close = open === -1 ? -1 : lowerHtml.indexOf("</textarea", open);
+        field.value = open === -1 ? "" : decodeHtmlEntities(html.slice(open + 1, close === -1 ? html.length : close).replace(/^\r?\n/, ""));
       } else {
         field.value = c.attrs.value ?? "";
         if (rawType === "password") field.sensitive = true;
         if (rawType === "file") field.file = true;
       }
       if (SENSITIVE.test(name)) field.sensitive = true;
+      if ("disabled" in c.attrs) field.disabled = true;
       fields.push(field);
     }
 
@@ -265,6 +288,7 @@ export function parseAdminStructure(html: string, opts: { maxSummary?: number } 
       has_nonce: hasNonce,
       fields,
       submit_buttons: submitButtons,
+      submit: primarySubmit,
       raw_control_count: rawControls,
       parsed_control_count: parsedControls,
     });
@@ -296,7 +320,12 @@ export function buildFormBody(
   const unknown = [...changeKeys].filter((k) => !known.has(k));
   const changed: Array<{ name: string; from: string | undefined; to: string }> = [];
 
+  // A hidden input sharing a checkbox's name is the "unchecked" fallback: it is
+  // posted as it stands, and the change applies to the checkbox alone.
+  const checkboxNames = new Set(form.fields.filter((f) => f.type === "checkbox").map((f) => f.name));
+
   for (const f of form.fields) {
+    if (f.disabled) continue;
     const hasChange = changeKeys.has(f.name);
     if (f.type === "checkbox") {
       const current = !!f.checked;
@@ -305,10 +334,21 @@ export function buildFormBody(
       if (hasChange && next !== current) changed.push({ name: f.name, from: current ? (f.value ?? "1") : "(unchecked)", to: next ? (f.value ?? "1") : "(unchecked)" });
       continue;
     }
+    if (f.type === "hidden" && checkboxNames.has(f.name)) {
+      params.append(f.name, f.value ?? "");
+      continue;
+    }
+    if (f.values) {
+      const next = hasChange ? (Array.isArray(changes[f.name]) ? (changes[f.name] as unknown[]).map(String) : [String(changes[f.name])]) : f.values;
+      for (const v of next) params.append(f.name, v);
+      if (hasChange && next.join("\u0000") !== f.values.join("\u0000")) changed.push({ name: f.name, from: f.values.join(", "), to: next.join(", ") });
+      continue;
+    }
     const value = hasChange ? String(changes[f.name]) : (f.value ?? "");
     params.append(f.name, value);
     if (hasChange && value !== (f.value ?? "")) changed.push({ name: f.name, from: f.value, to: value });
   }
+  if (form.submit && !params.has(form.submit.name)) params.append(form.submit.name, form.submit.value);
 
   return { body: params.toString(), changed, unknown };
 }

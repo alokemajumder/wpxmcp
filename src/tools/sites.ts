@@ -198,7 +198,7 @@ export function siteTools(ctx: ToolContext) {
       },
       handler: async ({ site_id, limit, all_sites }) => {
         const filter = all_sites ? undefined : registry.sites.length ? registry.resolve(site_id).site.id : undefined;
-        const entries = readAudit(limit, filter);
+        const entries = await readAudit(limit, filter);
         return ok({
           log_file: platform().kind === "node" ? "~/.wpxmcp/audit.log.jsonl" : "in-memory ring on this server instance (not persisted; the companion plugin keeps a site-side log)",
           filtered_to_site: filter ?? "(all)",

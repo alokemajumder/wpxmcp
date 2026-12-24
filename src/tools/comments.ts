@@ -99,6 +99,7 @@ export function commentTools(ctx: ToolContext) {
 
     defineTool({
       name: "create_comment",
+      destructive: false,
       title: "Create a comment",
       description: "Post a comment on a content item, optionally as a threaded reply. Set status to \"approve\" to publish it immediately (requires moderation capability); otherwise it enters the normal moderation queue.",
       schema: {

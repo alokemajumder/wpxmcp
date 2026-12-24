@@ -172,7 +172,7 @@ async function fetchRemote(rawUrl: string, timeoutMs: number, siteHost: string):
     for (let hop = 0; ; hop++) {
       if (!allowPrivate) await assertResolvesPublic(current, allowed);
       try {
-        res = await fetch(current.toString(), { signal: controller.signal, redirect: "manual", headers: { "User-Agent": "wpxmcp/2.0" } });
+        res = await fetch(current.toString(), { signal: controller.signal, redirect: "manual", headers: { "User-Agent": "wpxmcp/2.1" } });
       } catch (e: any) {
         if (e?.name === "AbortError") throw new Error(`Downloading "${rawUrl}" timed out after ${timeoutMs}ms.`);
         throw new Error(`Could not download "${current}": ${e?.message ?? e}. Check the URL is publicly reachable from the machine running this MCP server.`);
@@ -327,6 +327,7 @@ export function mediaTools(ctx: ToolContext) {
 
     defineTool({
       name: "create_media",
+      destructive: false,
       title: "Upload media",
       description:
         "Upload a file into the media library from any of three sources: `file_path` (a path on the machine running this MCP server — this is how you upload a local screenshot), `url` (downloaded here, then uploaded), or `base64_data`. WordPress runs its normal image pipeline, generating the registered thumbnail sizes. Always set alt_text for images — it is required for accessibility and read by search engines.",
@@ -357,7 +358,7 @@ export function mediaTools(ctx: ToolContext) {
         let sourceNote: string;
 
         if (args.file_path) {
-          payload = readLocalFile(args.file_path);
+          payload = readLocalFile(args.file_path, MAX_UPLOAD_BYTES);
           sourceNote = `local file ${args.file_path}`;
         } else if (args.url) {
           payload = await fetchRemote(args.url, Math.max(client.site.timeoutMs ?? 60000, 120000), new URL(client.baseUrl).hostname);
@@ -382,7 +383,11 @@ export function mediaTools(ctx: ToolContext) {
           // decides whether a file type is allowed from the extension.
           const override = safeFilename(args.filename);
           const sourceExt = /\.[a-z0-9]{1,5}$/i.exec(payload.filename)?.[0] ?? "";
-          payload.filename = hasExtension(override) ? override : `${override}${sourceExt}`;
+          // A local file keeps its real extension. Renaming "id_rsa.png" to
+          // "notes.txt" must not be a way to change what WordPress thinks it is.
+          payload.filename = args.file_path
+            ? `${override.replace(/\.[a-z0-9]{1,5}$/i, "")}${sourceExt}`
+            : hasExtension(override) ? override : `${override}${sourceExt}`;
         }
         if (payload.data.byteLength > MAX_UPLOAD_BYTES) {
           throw new Error(`That file is ${(payload.data.byteLength / 1024 / 1024).toFixed(1)} MB, above the ${MAX_UPLOAD_BYTES / 1024 / 1024} MB ceiling.`);

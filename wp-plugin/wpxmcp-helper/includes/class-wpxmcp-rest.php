@@ -457,15 +457,30 @@ class WPXMCP_REST {
 		// literals blanked, comments removed, executable comments kept.
 		$code = self::sql_code( $query );
 
-		// Reject stacked statements outright.
-		if ( false !== strpos( $code, ';' ) ) {
-			return new WP_Error( 'wpxmcp_stacked_query', 'Multiple statements in one query are refused.', array( 'status' => 400 ) );
-		}
+		// Whether a backslash escapes the next character depends on the server's
+		// sql_mode (NO_BACKSLASH_ESCAPES), and the two readings disagree about
+		// where a string ends: '\' INTO OUTFILE … is one literal in one mode and
+		// a literal followed by code in the other. The refusals below must hold
+		// under both, so each is tested against both.
+		$readings = array( $code, self::sql_code( $query, false ) );
 
-		// Reading or writing server files turns SQL access into filesystem access
-		// (and, via INTO OUTFILE, code execution). Refused in every mode.
-		if ( preg_match( '/\binto\s+(?:outfile|dumpfile)\b|\bload_file\s*\(|\bload\s+(?:data|xml)\b/i', $code ) ) {
-			return new WP_Error( 'wpxmcp_sql_file_access', 'Statements that read or write files on the database server (INTO OUTFILE, INTO DUMPFILE, LOAD_FILE, LOAD DATA) are refused.', array( 'status' => 403 ) );
+		foreach ( $readings as $reading ) {
+			// Reject stacked statements outright.
+			if ( false !== strpos( $reading, ';' ) ) {
+				return new WP_Error( 'wpxmcp_stacked_query', 'Multiple statements in one query are refused.', array( 'status' => 400 ) );
+			}
+
+			// Reading or writing server files turns SQL access into filesystem access
+			// (and, via INTO OUTFILE, code execution). Refused in every mode.
+			if ( preg_match( '/\binto\s+(?:outfile|dumpfile)\b|\bload_file\s*\(|\bload\s+(?:data|xml)\b/i', $reading ) ) {
+				return new WP_Error( 'wpxmcp_sql_file_access', 'Statements that read or write files on the database server (INTO OUTFILE, INTO DUMPFILE, LOAD_FILE, LOAD DATA) are refused.', array( 'status' => 403 ) );
+			}
+
+			// Functions whose only effect is to hold a PHP worker and a database
+			// connection, or to take a server-wide lock.
+			if ( preg_match( '/\b(?:sleep|benchmark|get_lock|release_lock|release_all_locks|master_pos_wait|source_pos_wait|wait_for_executed_gtid_set)\s*\(/i', $reading ) ) {
+				return new WP_Error( 'wpxmcp_sql_blocking', 'SLEEP, BENCHMARK and the locking and replication-wait functions are refused: they tie up the database without returning data.', array( 'status' => 403 ) );
+			}
 		}
 
 		$is_read = (bool) preg_match( '/^\s*(select|show|describe|desc|explain|with)\b/i', $code );
@@ -492,9 +507,16 @@ class WPXMCP_REST {
 
 		// Bound the fetch in the database rather than after loading every row into
 		// PHP memory, which fatals on a large table.
+		// Only the outermost statement decides: a LIMIT inside a subquery bounds
+		// that subquery, not what comes back.
+		$top_level = $code;
+		do {
+			$top_level = preg_replace( '/\([^()]*\)/', ' ', $top_level, -1, $collapsed );
+		} while ( $collapsed > 0 );
+
 		if ( $is_read
 			&& preg_match( '/^\s*(select|with)\b/i', $code )
-			&& ! preg_match( '/\blimit\b|\binto\b|\bfor\s+(?:update|share)\b|\block\s+in\s+share\s+mode\b|\bprocedure\b/i', $code ) ) {
+			&& ! preg_match( '/\blimit\b|\binto\b|\bfor\s+(?:update|share)\b|\block\s+in\s+share\s+mode\b|\bprocedure\b/i', (string) $top_level ) ) {
 			$query .= "\nLIMIT " . ( $max_rows + 1 );
 		}
 
@@ -507,6 +529,20 @@ class WPXMCP_REST {
 		$read_only_txn = false;
 		if ( $readonly ) {
 			$read_only_txn = false !== $wpdb->query( 'START TRANSACTION READ ONLY' ); // phpcs:ignore WordPress.DB
+
+			// Without the server enforcing it, the two forms that write behind a
+			// read keyword are refused here instead of being run on trust.
+			if ( ! $read_only_txn && preg_match( '/^\s*with\b.*\b(?:insert|update|delete|replace)\b|^\s*explain\s+analyze\b/is', $code ) ) {
+				$wpdb->suppress_errors( false );
+				return new WP_Error( 'wpxmcp_readonly', 'This database server cannot open a read-only transaction, so WITH … INSERT/UPDATE/DELETE and EXPLAIN ANALYZE are refused in read-only mode.', array( 'status' => 400 ) );
+			}
+
+			// A runaway read must not hold the connection indefinitely. MySQL and
+			// MariaDB spell the limit differently; whichever the server does not
+			// know fails harmlessly.
+			$wpdb->query( 'SET SESSION MAX_EXECUTION_TIME = 30000' ); // phpcs:ignore WordPress.DB
+			$wpdb->query( 'SET SESSION max_statement_time = 30' ); // phpcs:ignore WordPress.DB
+			$wpdb->last_error = '';
 		}
 
 		$start = microtime( true );
@@ -523,6 +559,12 @@ class WPXMCP_REST {
 		if ( $read_only_txn ) {
 			$wpdb->query( 'ROLLBACK' ); // phpcs:ignore WordPress.DB
 		}
+		if ( $readonly ) {
+			// The connection is reused for the rest of the request.
+			$wpdb->query( 'SET SESSION MAX_EXECUTION_TIME = 0' ); // phpcs:ignore WordPress.DB
+			$wpdb->query( 'SET SESSION max_statement_time = 0' ); // phpcs:ignore WordPress.DB
+			$wpdb->last_error = '';
+		}
 		$wpdb->suppress_errors( false );
 
 		if ( $error ) {
@@ -535,6 +577,17 @@ class WPXMCP_REST {
 			$rows      = is_array( $rows ) ? $rows : array();
 			$truncated = count( $rows ) > $max_rows;
 			$rows      = array_slice( $rows, 0, $max_rows );
+			// Password hashes and reset keys are never useful to a caller and are
+			// the one thing in the users table worth stealing. Matched by column
+			// name, so this is a guard against accidents, not against a query
+			// written to get around it.
+			foreach ( $rows as $index => $row ) {
+				foreach ( array( 'user_pass', 'user_activation_key' ) as $secret ) {
+					if ( isset( $row[ $secret ] ) && '' !== $row[ $secret ] ) {
+						$rows[ $index ][ $secret ] = '[redacted]';
+					}
+				}
+			}
 			return array(
 				'rows'       => $rows,
 				'columns'    => ! empty( $rows ) ? array_keys( $rows[0] ) : array(),
@@ -560,10 +613,12 @@ class WPXMCP_REST {
 	 * inside a comment, or a comment marker inside a string, hides whatever
 	 * follows from a naive pattern.
 	 *
-	 * @param string $sql Statement.
+	 * @param string $sql               Statement.
+	 * @param bool   $backslash_escapes Whether a backslash escapes the next character
+	 *                                  inside a string (false under NO_BACKSLASH_ESCAPES).
 	 * @return string
 	 */
-	public static function sql_code( $sql ) {
+	public static function sql_code( $sql, $backslash_escapes = true ) {
 		$sql = (string) $sql;
 		$len = strlen( $sql );
 		$out = '';
@@ -577,7 +632,7 @@ class WPXMCP_REST {
 				$quote = $c;
 				$i++;
 				while ( $i < $len ) {
-					if ( '\\' === $sql[ $i ] && '`' !== $quote ) {
+					if ( $backslash_escapes && '\\' === $sql[ $i ] && '`' !== $quote ) {
 						$i += 2;
 						continue;
 					}
@@ -769,7 +824,7 @@ class WPXMCP_REST {
 
 		if ( $names ) {
 			foreach ( $names as $name ) {
-				$out[ $name ] = get_option( $name );
+				$out[ $name ] = wpxmcp_read_option( $name );
 			}
 			return array( 'options' => $out );
 		}
@@ -788,7 +843,7 @@ class WPXMCP_REST {
 		}
 
 		foreach ( (array) $rows as $row ) {
-			$value = get_option( $row['option_name'] );
+			$value = wpxmcp_read_option( $row['option_name'] );
 			$out[] = array(
 				'name'     => $row['option_name'],
 				'autoload' => $row['autoload'],

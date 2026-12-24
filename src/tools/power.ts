@@ -49,6 +49,10 @@ export function isCliDryRun(command: string): boolean {
 export function protectedOptionReason(name: string, value?: unknown): string | undefined {
   const n = String(name ?? "").trim();
   const lower = n.toLowerCase();
+  // MySQL's default collations ignore accents as well as case, so "sitéurl"
+  // names the same row as "siteurl". No legitimate option name needs anything
+  // outside printable ASCII, so such names are refused rather than compared.
+  if (/[^\x21-\x7e]/.test(n)) return `"${n}" contains spaces, control or non-ASCII characters. The database treats accented letters as their plain equivalents, so such a name could alias a protected option; it was refused.`;
   const fixed = ["siteurl", "home", "active_plugins", "active_sitewide_plugins", "template", "stylesheet", "cron", "db_version", "initial_db_version", "db_upgraded", "recently_activated", "uninstall_plugins", "upload_path", "upload_url_path", "rewrite_rules"];
   if (fixed.includes(lower)) return `"${n}" is protected — writing it directly can take the site down or lock you out. Use the dedicated tool (activate_theme, activate_plugin, update_site_settings, run_wp_cli "rewrite flush") or wp-admin.`;
   if (/_user_roles$/.test(lower)) return `"${n}" holds every role's capabilities; writing it can grant administrator rights to any role. Manage roles in wp-admin or with a roles plugin.`;
@@ -103,12 +107,12 @@ export function powerTools(ctx: ToolContext) {
       name: "run_wp_cli",
       title: "Run a WP-CLI command",
       description:
-        "Run a WP-CLI command against the site. Commands are emulated in PHP by the companion plugin — no WP-CLI binary or SSH access is needed on the host. Only allowlisted commands run (see list_cli_commands); everything else is refused. Writing commands need an Administrator account, and `search-replace` always previews as a dry run before it will touch anything.",
+        "Run a WP-CLI command against the site. Commands are emulated in PHP by the companion plugin — no WP-CLI binary or SSH access is needed on the host. Only allowlisted commands run (see list_cli_commands); everything else is refused. Writing commands need an Administrator account. Commands that delete, overwrite or change privilege (option update/delete, plugin delete, post meta delete, user meta update, user add-role/remove-role, theme activate, search-replace) are two-step: the first call changes nothing and returns a confirm_token; repeat the identical command with it to run. `search-replace` previews as a real dry run first.",
       schema: {
         site_id: siteIdSchema,
         command: z.string().describe("The command without the leading \"wp\", e.g. \"plugin list --status=active\" or \"option get blogname\"."),
         format: z.enum(["json", "table", "csv", "count", "ids"]).optional().default("json").describe("Output format the command should produce where it supports one."),
-        confirm_token: z.string().optional().describe("Token from a previous dry-run preview, required for destructive commands such as search-replace."),
+        confirm_token: z.string().optional().describe("Token from this tool's preview, required for commands that delete, overwrite or change privilege. Omit it to get the preview."),
       },
       handler: async ({ site_id, command, format, confirm_token }) => {
         const client = site(site_id);
@@ -121,10 +125,33 @@ export function powerTools(ctx: ToolContext) {
         if (verdict.write) client.assertWritable(`run_wp_cli ${verdict.matched}`);
         const ns = await requireHelper(client, "run_wp_cli");
 
-        // search-replace rewrites content across the database — always preview first.
-        const needsConfirmation = verdict.matched === "search-replace" && !isCliDryRun(command);
+        // Refused here as well as on the site, so a protected option is never
+        // offered a confirmation token it could not use.
+        if (verdict.matched === "option update" || verdict.matched === "option delete") {
+          const optionName = parseCliArgs(command.trim().replace(/^wp\s+/, "")).args[2];
+          const reason = optionName ? protectedOptionReason(optionName) : null;
+          if (reason) {
+            audit({ site: client.site.id, tool: "run_wp_cli", action: command, outcome: "refused", detail: reason });
+            return ok({ ran: false, refused: true, command, reason }, "That option is protected, so nothing ran.");
+          }
+        }
+
+        // Anything that deletes, overwrites or changes privilege is two-step —
+        // the same bar the dedicated tools set, so this is not a way around
+        // them. search-replace can show a real dry run; the rest describe
+        // what would run.
+        const isSearchReplace = verdict.matched === "search-replace";
+        const needsConfirmation = Boolean(verdict.confirm) && !(isSearchReplace && isCliDryRun(command));
         const fingerprint = fingerprintOp(["wp_cli", client.site.id, command]);
 
+        if (needsConfirmation && !confirm_token && !isSearchReplace) {
+          const token = await issueConfirmation(client.site.id, `wp ${command}`, fingerprint);
+          audit({ site: client.site.id, tool: "run_wp_cli", action: command, outcome: "dry-run" });
+          return ok({
+            ran: false, requires_confirmation: true, command, matched_allowlist_entry: verdict.matched,
+            would_do: CLI_ALLOWLIST[verdict.matched!].description, confirm_token: token,
+          }, "Nothing ran. This command deletes, overwrites or changes privilege, so it needs confirmation: check it is what the user asked for, then re-run the identical command with this confirm_token. The token is valid for 10 minutes and only for this exact command.");
+        }
         if (needsConfirmation && !confirm_token) {
           const dry = await client.post<any>(`/${ns}/cli`, { command: `${command} --dry-run`, format });
           const token = await issueConfirmation(client.site.id, `wp ${command}`, fingerprint);
@@ -336,8 +363,8 @@ export function powerTools(ctx: ToolContext) {
         title: z.string().optional().describe("Snippet name, for create/update."),
         code: z.string().optional().describe("The snippet body. For PHP, omit the opening <?php tag."),
         language: z.enum(["php", "css", "js", "html"]).optional().describe("Snippet language, for create."),
-        location: z.enum(["everywhere", "frontend", "admin", "header", "footer"]).optional().default("everywhere")
-          .describe("Where it runs. CSS and JS snippets usually want header or footer."),
+        location: z.enum(["everywhere", "frontend", "admin", "header", "footer"]).optional()
+          .describe("Where it runs; \"everywhere\" when omitted on create, unchanged when omitted on update. CSS and JS snippets usually want header or footer."),
         description: z.string().optional().describe("Why this snippet exists — worth writing, since someone will find it later."),
         confirm: z.boolean().optional().default(false).describe("Required for delete."),
       },
@@ -361,7 +388,7 @@ export function powerTools(ctx: ToolContext) {
           if (!args.code || !args.title) throw new Error("`title` and `code` are required to create a snippet.");
           const res = await client.post<any>(`/${ns}/snippets`, {
             title: args.title, code: args.code, language: args.language ?? "php",
-            location: args.location, description: args.description, active: false,
+            location: args.location ?? "everywhere", description: args.description, active: false,
           });
           audit({ site: client.site.id, tool: "code_snippet", action: "create", target: res.data?.id, outcome: "ok", detail: args.title });
           return ok({ created: true, ...res.data },
@@ -375,8 +402,8 @@ export function powerTools(ctx: ToolContext) {
           const res = await client.post<any>(`/${ns}/snippets/${args.id}`, body);
           audit({ site: client.site.id, tool: "code_snippet", action: "update", target: args.id, outcome: "ok" });
           return ok({ updated: true, ...res.data },
-            res.data?.active && body.code !== undefined
-              ? "This snippet is ACTIVE, so the new code is already running on the live site. Check the front end and admin now."
+            body.code !== undefined && !res.data?.active
+              ? "The code changed, so the snippet is DISABLED until a person reviews and re-activates it in wp-admin."
               : undefined);
         }
 

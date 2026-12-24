@@ -1,6 +1,6 @@
 # How wpxmcp compares, and whether you need the plugin
 
-Researched August 2026. Repository facts were checked through the GitHub API rather than taken from summary articles — several "best WordPress MCP server" lists still recommend Automattic's server, which has been archived since August 2025.
+Researched August 2026; WordPress core facts re-verified against 7.2 in December 2026. Repository facts were checked through the GitHub API rather than taken from summary articles — several "best WordPress MCP server" lists still recommend Automattic's server, which has been archived since August 2025.
 
 ## The landscape
 
@@ -36,7 +36,7 @@ Researched August 2026. Facts verified against each project's repository; capabi
 
 ## What this means in practice
 
-**[WordPress MCP Adapter](https://github.com/WordPress/mcp-adapter) is the official direction, and wpxmcp is complementary rather than competing.** It bridges the [Abilities API](https://github.com/WordPress/abilities-api) to MCP, turning a site into an MCP server at `/wp-json/mcp/mcp-adapter-default-server`. It is excellent for *plugin-defined* capabilities — but it can only expose abilities that something registered, and abilities are private unless explicitly published. Core itself registers just three, all read-only. It is also one endpoint per site, so managing several sites means several connections and several plugin installs.
+**[WordPress MCP Adapter](https://github.com/WordPress/mcp-adapter) is the official direction, and wpxmcp is complementary rather than competing.** It bridges the [Abilities API](https://github.com/WordPress/abilities-api) to MCP, turning a site into an MCP server at `/wp-json/mcp/mcp-adapter-default-server`. It is excellent for *plugin-defined* capabilities — but it can only expose abilities that something registered, and abilities are private unless explicitly published. Core itself registers six as of WordPress 7.2, all read-only. It is also one endpoint per site, so managing several sites means several connections and several plugin installs.
 
 wpxmcp works against **any WordPress 6.0+ site today**, manages many sites through one connection, and **acts as an Abilities API client** — `discover_abilities` and `run_ability` call `/wp-abilities/v1/…` directly, which is in core from WordPress 7.0 and needs no adapter. Where a plugin exposes an ability, using it is the *right* answer, because the plugin's own validation, hooks and cache invalidation run. wpxmcp prefers abilities and falls back to REST, WP-CLI, then guarded SQL, in that order.
 
@@ -70,7 +70,7 @@ The remaining 37 exist because **WordPress itself provides no API for them** —
 | Registered hooks, cron, shortcodes, option weight | No route for hooks, shortcodes or autoload sizes. | — |
 | Plugin settings screens and admin forms | wp-admin pages are server-rendered screens, not REST resources; many plugins keep settings only there. | — |
 
-**Could the Abilities API replace it?** No — and this is checked against a live install, not the documentation. The Abilities API **is now in WordPress core** (verified on 7.1: `wp-includes/abilities-api/`, serving `wp-abilities/v1`). But core registers **exactly three abilities**, all read-only: `core/get-site-info`, `core/get-user-info` and `core/get-environment-info`. None touches WP-CLI, SQL, theme files or arbitrary meta. It is an excellent way to reach *plugin-registered* capabilities — which is why wpxmcp is a client of it — and no substitute for the routes core simply does not have.
+**Could the Abilities API replace it?** No — and this is checked against a live install, not the documentation. The Abilities API **is now in WordPress core** (verified on 7.2: `wp-includes/abilities-api/`, serving `wp-abilities/v1`). But core registers only **six abilities**, all read-only: `core/get-site-info`, `core/get-user-info` and `core/get-environment-info` since 6.9, joined in 7.2 by `core/settings-get`, `core/users-query` and `core/content-query`. None touches WP-CLI, SQL, theme files or arbitrary meta. It is an excellent way to reach *plugin-registered* capabilities — which is why wpxmcp is a client of it — and no substitute for the routes core simply does not have.
 
 **Every WordPress MCP tool that offers these capabilities ships site-side code**, including the official [MCP Adapter](https://github.com/WordPress/mcp-adapter), which is itself a plugin and is *mandatory* rather than optional. This is a platform boundary, not a differentiator.
 

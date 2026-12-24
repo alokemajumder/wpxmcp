@@ -49,6 +49,12 @@ export interface ToolSpec<S extends z.ZodRawShape> {
   schema: S;
   handler: Handler<S>;
   readOnly?: boolean;
+  /**
+   * Whether the tool can overwrite or remove something. Defaults to true for
+   * every tool that is not read-only — the protocol's own default, and what a
+   * client's "ask before destructive actions" setting keys on. Set false only
+   * for tools that purely add (create_*, install_*).
+   */
   destructive?: boolean;
   /**
    * Whether the companion plugin is needed. Only set it when the handler reaches
@@ -87,7 +93,7 @@ export function registerTools(server: McpServer, tools: Array<ToolSpec<any>>) {
         annotations: {
           title: tool.title,
           readOnlyHint: tool.readOnly ?? false,
-          destructiveHint: tool.destructive ?? false,
+          destructiveHint: tool.readOnly ? false : tool.destructive ?? true,
           idempotentHint: tool.idempotent ?? false,
           openWorldHint: true,
         },

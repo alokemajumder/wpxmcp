@@ -37,7 +37,7 @@ export function pluginId(value: string): string {
 async function wordpressOrg(url: URL, what: string): Promise<any> {
   let res: Response;
   try {
-    res = await fetch(url, { headers: { "User-Agent": "wpxmcp/2.0" }, signal: AbortSignal.timeout(20_000) });
+    res = await fetch(url, { headers: { "User-Agent": "wpxmcp/2.1" }, signal: AbortSignal.timeout(20_000) });
   } catch (e: any) {
     const cause = e?.name === "TimeoutError" ? "timed out after 20s" : e?.cause?.code ?? e?.message ?? String(e);
     throw new Error(`Could not reach WordPress.org for ${what} (${cause}). The MCP server needs outbound HTTPS to api.wordpress.org; install_plugin by slug runs on the site instead and does not need it.`);
@@ -135,6 +135,7 @@ export function pluginTools(ctx: ToolContext) {
 
     defineTool({
       name: "install_plugin",
+      destructive: false,
       title: "Install a plugin",
       description:
         "Install a plugin from the WordPress.org repository by its slug, optionally activating it straight away. Search first with search_plugins to get the right slug. Installation writes files to the server and needs filesystem write access.",
@@ -154,6 +155,7 @@ export function pluginTools(ctx: ToolContext) {
 
     defineTool({
       name: "create_plugin",
+      destructive: false,
       title: "Create a plugin (alias of install)",
       description: "Install a plugin from the WordPress.org repository. This is the REST API's own naming for the install operation — install_plugin is the clearer name for the same thing.",
       schema: {

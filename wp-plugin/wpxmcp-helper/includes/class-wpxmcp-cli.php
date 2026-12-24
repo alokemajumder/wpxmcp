@@ -379,7 +379,7 @@ class WPXMCP_CLI {
 		if ( empty( $args[0] ) ) {
 			return new WP_Error( 'wpxmcp_missing_arg', 'Supply the option name.' );
 		}
-		return array( 'name' => $args[0], 'value' => get_option( $args[0] ) );
+		return array( 'name' => $args[0], 'value' => wpxmcp_read_option( $args[0] ) );
 	}
 
 	/**
@@ -771,7 +771,7 @@ class WPXMCP_CLI {
 		$targets = array(
 			$wpdb->posts    => array( 'ID', array( 'post_content', 'post_title', 'post_excerpt' ), '' ),
 			$wpdb->postmeta => array( 'meta_id', array( 'meta_value' ), '' ),
-			$wpdb->options  => array( 'option_id', array( 'option_value' ), " AND option_name NOT LIKE 'wpxmcp\\_%'" ),
+			$wpdb->options  => array( 'option_id', array( 'option_value' ), " AND option_name NOT LIKE 'wpxmcp\\_%'", 'option_name' ),
 			$wpdb->comments => array( 'comment_ID', array( 'comment_content' ), '' ),
 			$wpdb->terms    => array( 'term_id', array( 'name' ), '' ),
 		);
@@ -780,13 +780,15 @@ class WPXMCP_CLI {
 		$changed   = 0;
 		$truncated = array();
 		$skipped   = 0;
+		$protected = 0;
 
 		foreach ( $targets as $table => $spec ) {
 			list( $pk, $columns, $extra_where ) = $spec;
+			$name_column                        = isset( $spec[3] ) ? $spec[3] : '';
 
 			foreach ( $columns as $column ) {
 				$rows = $wpdb->get_results( $wpdb->prepare( // phpcs:ignore WordPress.DB
-					"SELECT `$pk` AS pk, `$column` AS val FROM `$table` WHERE `$column` LIKE %s",
+					"SELECT `$pk` AS pk, `$column` AS val" . ( $name_column ? ", `$name_column` AS row_name" : '' ) . " FROM `$table` WHERE `$column` LIKE %s",
 					'%' . $wpdb->esc_like( $old ) . '%'
 				) . $extra_where . ' LIMIT 5000', ARRAY_A );
 
@@ -803,10 +805,26 @@ class WPXMCP_CLI {
 				foreach ( $rows as $row ) {
 					$value = $row['val'];
 
+					// The options every other write path protects stay protected here:
+					// replacing "subscriber" with "administrator" must not reach
+					// default_role, nor a replace reach the role table or the active
+					// plugin list. The two address options are what a domain move is for.
+					if ( isset( $row['row_name'] )
+						&& ! in_array( strtolower( $row['row_name'] ), array( 'siteurl', 'home' ), true )
+						&& wpxmcp_is_protected_option( $row['row_name'] ) ) {
+						$protected++;
+						continue;
+					}
+
 					// Serialised data must be replaced structurally, never by string
 					// substitution, or the length prefixes break and the value is lost.
 					if ( is_serialized( $value ) ) {
-						$unserialized = @unserialize( trim( $value ) ); // phpcs:ignore
+						// These columns hold text anyone can submit — a comment, a post
+						// title. Objects are never instantiated: a crafted payload would
+						// otherwise run a plugin's __wakeup/__destruct chain, even on a
+						// dry run. They come back as __PHP_Incomplete_Class, which
+						// deep_replace leaves alone and serialize() writes back intact.
+						$unserialized = @unserialize( trim( $value ), array( 'allowed_classes' => false ) ); // phpcs:ignore
 						if ( false === $unserialized && 'b:0;' !== trim( $value ) ) {
 							// Corrupt serialisation: re-serialising false would destroy it.
 							$skipped++;
@@ -862,6 +880,7 @@ class WPXMCP_CLI {
 			'rows_affected' => $changed,
 			'report'        => $report,
 			'skipped_corrupt_serialized' => $skipped,
+			'skipped_protected_options'  => $protected,
 			'incomplete'    => empty( $truncated ) ? null : 'More than 5000 matching rows in ' . implode( ', ', $truncated ) . ' — only the first 5000 were processed. Dry-run and apply again to continue.',
 			'note'          => $dry_run
 				? 'Dry run — nothing was written. Serialised values are handled structurally, so lengths stay correct.'
@@ -1104,7 +1123,11 @@ class WPXMCP_CLI {
 		if ( is_wp_error( $user ) ) {
 			return $user;
 		}
-		return array( 'user_id' => $user->ID, 'key' => $args[1] ?? '', 'value' => get_user_meta( $user->ID, $args[1] ?? '', true ) );
+		$key = (string) ( $args[1] ?? '' );
+		if ( self::is_secret_user_meta( $key ) ) {
+			return new WP_Error( 'wpxmcp_protected_meta', sprintf( 'User meta "%s" holds session or application-password hashes and is not readable here.', $key ), array( 'status' => 403 ) );
+		}
+		return array( 'user_id' => $user->ID, 'key' => $key, 'value' => get_user_meta( $user->ID, $key, true ) );
 	}
 
 	/**
@@ -1118,6 +1141,15 @@ class WPXMCP_CLI {
 		$user = self::resolve_user( $args[0] );
 		if ( is_wp_error( $user ) ) {
 			return $user;
+		}
+		if ( ! current_user_can( 'edit_user', $user->ID ) ) {
+			return self::forbidden( 'edit_users' );
+		}
+		// Roles and capabilities live in user meta ({prefix}capabilities,
+		// {prefix}user_level). Writing them here would grant administrator rights,
+		// or remove this connection's own, without any of the role checks.
+		if ( self::is_secret_user_meta( $args[1] ) || self::is_privilege_user_meta( $args[1] ) ) {
+			return new WP_Error( 'wpxmcp_protected_meta', sprintf( 'User meta "%s" controls roles, sessions or application passwords and cannot be written here. Use user add-role / remove-role, or wp-admin.', $args[1] ), array( 'status' => 403 ) );
 		}
 		update_user_meta( $user->ID, $args[1], wp_slash( $args[2] ) );
 		wpxmcp_audit( 'cli user meta update', array( 'user' => $user->ID, 'key' => $args[1] ) );
@@ -1139,6 +1171,9 @@ class WPXMCP_CLI {
 		if ( ! get_role( $args[1] ) ) {
 			return new WP_Error( 'wpxmcp_not_found', sprintf( 'No role "%s" exists. See role list.', $args[1] ) );
 		}
+		if ( ! current_user_can( 'promote_user', $user->ID ) ) {
+			return self::forbidden( 'promote_users' );
+		}
 		$user->add_role( $args[1] );
 		wpxmcp_audit( 'cli user add-role', array( 'user' => $user->ID, 'role' => $args[1] ) );
 		return array( 'success' => true, 'user_id' => $user->ID, 'roles' => $user->roles );
@@ -1156,9 +1191,45 @@ class WPXMCP_CLI {
 		if ( empty( $args[1] ) ) {
 			return new WP_Error( 'wpxmcp_missing_arg', 'Supply the role to remove.' );
 		}
+		if ( ! current_user_can( 'promote_user', $user->ID ) ) {
+			return self::forbidden( 'promote_users' );
+		}
+		// Two ways to lock the site out: demoting the account this connection
+		// runs as, or demoting the only administrator left.
+		if ( 'administrator' === $args[1] && in_array( 'administrator', (array) $user->roles, true ) ) {
+			if ( get_current_user_id() === (int) $user->ID ) {
+				return new WP_Error( 'wpxmcp_self_demotion', 'Refused: this would remove the administrator role from the account this connection is using.', array( 'status' => 409 ) );
+			}
+			$admins = get_users( array( 'role' => 'administrator', 'fields' => 'ID', 'number' => 2 ) );
+			if ( count( $admins ) < 2 ) {
+				return new WP_Error( 'wpxmcp_last_admin', 'Refused: this is the only administrator on the site.', array( 'status' => 409 ) );
+			}
+		}
 		$user->remove_role( $args[1] );
 		wpxmcp_audit( 'cli user remove-role', array( 'user' => $user->ID, 'role' => $args[1] ) );
 		return array( 'success' => true, 'user_id' => $user->ID, 'roles' => $user->roles );
+	}
+
+	/**
+	 * User meta that holds credentials: session tokens and application-password hashes.
+	 *
+	 * @param string $key Meta key.
+	 * @return bool
+	 */
+	private static function is_secret_user_meta( $key ) {
+		$key = strtolower( trim( (string) $key ) );
+		return in_array( $key, array( 'session_tokens', '_application_passwords' ), true ) || preg_match( '/[^\x21-\x7E]/', $key );
+	}
+
+	/**
+	 * User meta that grants privilege: {prefix}capabilities and {prefix}user_level.
+	 *
+	 * @param string $key Meta key.
+	 * @return bool
+	 */
+	private static function is_privilege_user_meta( $key ) {
+		$key = strtolower( trim( (string) $key ) );
+		return (bool) preg_match( '/(capabilities|user_level)$/', $key ) || in_array( $key, array( 'user_pass', 'user_login', 'user_activation_key' ), true );
 	}
 
 	/** @return array */
@@ -1341,17 +1412,26 @@ class WPXMCP_CLI {
 			return $api;
 		}
 
-		$upgrader = ( 'plugin' === $kind )
-			? new Plugin_Upgrader( new WP_Ajax_Upgrader_Skin() )
-			: new Theme_Upgrader( new WP_Ajax_Upgrader_Skin() );
+		$skin     = new WP_Ajax_Upgrader_Skin();
+		$upgrader = ( 'plugin' === $kind ) ? new Plugin_Upgrader( $skin ) : new Theme_Upgrader( $skin );
 
 		$result = $upgrader->install( $api->download_link );
 
+		// install() only returns true on success. A failed download, an
+		// unwritable filesystem or a destination that already exists comes back
+		// as a WP_Error, as null, or as an error recorded on the skin — the same
+		// three places core's own installer checks.
 		if ( is_wp_error( $result ) ) {
 			return $result;
 		}
-		if ( false === $result ) {
-			return new WP_Error( 'wpxmcp_install_failed', sprintf( 'Installing "%s" failed. The filesystem may not be writable — check wp-content permissions.', $slug ) );
+		if ( is_wp_error( $skin->result ) ) {
+			return $skin->result;
+		}
+		if ( $skin->get_errors()->has_errors() ) {
+			return new WP_Error( 'wpxmcp_install_failed', sprintf( 'Installing "%s" failed: %s', $slug, $skin->get_error_messages() ), array( 'status' => 500 ) );
+		}
+		if ( true !== $result ) {
+			return new WP_Error( 'wpxmcp_install_failed', sprintf( 'Installing "%s" failed. The filesystem may not be writable — check wp-content permissions.', $slug ), array( 'status' => 500 ) );
 		}
 
 		wpxmcp_audit( 'cli ' . $kind . ' install', array( 'slug' => $slug ) );

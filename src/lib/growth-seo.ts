@@ -1,3 +1,4 @@
+import { findTags, findElements } from "./html-scan.js";
 /**
  * Pure SEO helpers for growth.ts: plugin detection, head parsing, and the
  * per-plugin mapping between normalized fields and stored meta keys.
@@ -130,18 +131,21 @@ export function parseHead(html: string): NormalizedSeo {
   const doc = String(html ?? "");
   const headEnd = doc.search(/<\/head\s*>/i);
   const head = headEnd > 0 ? doc.slice(0, headEnd) : doc;
-  const metas = [...head.matchAll(/<meta\b[^>]*>/gi)].map((m) => parseAttributes(m[0]));
-  const links = [...head.matchAll(/<link\b[^>]*>/gi)].map((m) => parseAttributes(m[0]));
+  const headLower = head.toLowerCase();
+  const metas = findTags(head, "meta", headLower).map((t) => parseAttributes(t.tag));
+  const links = findTags(head, "link", headLower).map((t) => parseAttributes(t.tag));
   const byName = (name: string) => metas.find((a) => (a.name ?? "").toLowerCase() === name)?.content ?? null;
   const byProp = (prop: string) => metas.find((a) => (a.property ?? a.name ?? "").toLowerCase() === prop)?.content ?? null;
-  const titleMatch = /<title\b[^>]*>([\s\S]*?)<\/title>/i.exec(head);
+  const titleEl = findElements(head, "title", headLower, 2000)[0];
+  const titleMatch = titleEl ? [titleEl.inner, titleEl.inner] : null;
   const canonical = links.find((a) => (a.rel ?? "").toLowerCase().split(/\s+/).includes("canonical"))?.href ?? null;
   const robotsRaw = byName("robots");
 
   // JSON-LD can sit in the body too (some themes print it in the footer).
   const jsonLd: unknown[] = [];
-  for (const m of doc.matchAll(/<script\b[^>]*type\s*=\s*["']?application\/ld\+json["']?[^>]*>([\s\S]*?)<\/script>/gi)) {
-    try { jsonLd.push(JSON.parse(m[1].trim())); } catch { /* malformed block — skip */ }
+  for (const el of findElements(doc, "script", undefined, 500_000)) {
+    if ((el.attrs.type ?? "").trim().toLowerCase() !== "application/ld+json") continue;
+    try { jsonLd.push(JSON.parse(el.inner.trim())); } catch { /* malformed block — skip */ }
   }
 
   return {

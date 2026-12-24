@@ -42,11 +42,12 @@ The surfaces that carry the most risk, and where the guardrails below concentrat
 - **Roles are enforced by WordPress**, not by this server. An Editor's token cannot install a plugin regardless of what a tool is asked to do.
 - **The companion plugin requires an administrator** (`manage_options`) on every route, and **a network super admin on multisite**, because its routes reach network-wide data.
 - **Capabilities WordPress withholds are honoured.** Theme-file writes, drafts, scaffolds and publishes require `edit_themes`, so `DISALLOW_FILE_EDIT` and `DISALLOW_FILE_MODS` switch them off; WP-CLI plugin and theme installs, updates, activations and deletions check `install_plugins`, `update_plugins`, `activate_plugins`, `delete_plugins`, `install_themes`, `update_themes` or `switch_themes`.
-- **Remote deployments require a bearer token.** A Worker with no `WPX_AUTH_TOKEN` refuses every request rather than running wide open, and the token is compared in constant time.
+- **Remote deployments require a bearer token** of at least 32 characters. A Worker with no `WPX_AUTH_TOKEN`, or a shorter one, refuses every request rather than running wide open; only the `Bearer` scheme is accepted, and the token is compared in constant time (as SHA-256 digests).
+- **Credentials do not travel over plain HTTP.** A site configured with `http://` and credentials is refused unless its host is local or private, or `allowInsecureHttp` is set deliberately.
 
 ### Protocol and transport
 - **Stateless.** The Worker builds a fresh MCP server per request and serves both MCP 2026-07-28 and 2025-era clients from one endpoint; there is no MCP session to hijack or leak between callers.
-- **Bounded requests.** A body whose declared size exceeds 32 MiB is refused with `413` before a server is built.
+- **Bounded in both directions.** A request body over 32 MiB is refused with `413` before a server is built — by its declared size and, when none is declared, by counting what actually arrives. Responses from WordPress are read through the same cap.
 - **CORS is an allowlist.** `WPX_ALLOWED_ORIGINS` is empty by default, so no browser origin is allowed; the bearer token is required whatever the origin.
 - **The health endpoint reveals nothing** about the configured sites: service, version, runtime, supported protocol revisions and whether a token is configured.
 - **Redirects are followed by hand.** The REST client refuses a redirect to another origin — where custom site headers such as Cloudflare Access tokens would otherwise be forwarded — and refuses one that would turn a write into a body-less GET.
@@ -56,16 +57,19 @@ The surfaces that carry the most risk, and where the guardrails below concentrat
 - **Term, user, media and plugin deletion** — which have no trash — always preview and require `confirm`.
 - **Bulk edits, `search-replace`, mutating SQL, options cleanup, SEO meta writes, style variations, template resets, plugin settings writes and admin form submissions** produce a preview plus a single-use `confirm_token`, fingerprinted against the exact arguments. Change one argument and the token no longer matches.
 - **Tokens are bound to state, not only arguments,** where the target can change between preview and apply: a bulk update is bound to each matched item's modification time, a plugin settings write to the option's current value, and a form submission to the form's other field values.
+- **The escape hatches are held to the same rules.** `rest_api` previews and confirms every `DELETE` and every write to users, plugins, themes, settings and application passwords; it refuses writes to the companion plugin's routes (directly, in another letter case, or wrapped in `/batch/v1`), because those have dedicated tools with their own guards. `run_wp_cli` confirms `option update`/`delete`, `plugin delete`, `post meta delete`, `theme activate`, `user meta update` and role changes. `delete_menu_item` and a forced `delete_widget` need `confirm`.
+- **Routes cannot leave the REST API.** Dot segments (encoded or not), backslashes and a caller-supplied `rest_route` are refused, and a `_method` override is recognised through PHP's parameter-name mangling (`.method`, ` _method`).
 - **Tokens expire after 10 minutes**, are HMAC-signed, and are refused once spent.
 
 ### SQL
 - SELECT/SHOW/DESCRIBE/EXPLAIN/WITH only, by default.
 - **Inspected the way MySQL parses it.** A lexer handles quoted strings and identifiers, doubled quotes, `-- ` and `#` comments, and executable `/*! … */` comments (whose contents run, so they are inspected as code). Keywords are matched as whole words outside string literals, under both backslash-escape modes, so neither a post titled "How to delete a page" nor a keyword hidden in a comment is misjudged.
 - **Stacked statements are always refused**, on both sides.
-- `SLEEP`, `BENCHMARK`, `GET_LOCK` and `LOAD_FILE` need approval like a mutation.
+- `SLEEP`, `BENCHMARK`, `GET_LOCK` and other blocking functions are **refused by the plugin in every mode**; the server asks for approval before it even sends one.
+- **A statement timeout applies** (30 seconds), and `user_pass` and `user_activation_key` columns are redacted from results.
 - **The plugin refuses file access in every mode:** `INTO OUTFILE`, `INTO DUMPFILE`, `LOAD_FILE` and `LOAD DATA`.
-- **Read-only queries run inside `START TRANSACTION READ ONLY`** on the plugin side, because `WITH … DELETE` and `EXPLAIN ANALYZE` execute despite a harmless first keyword.
-- An unbounded SELECT gets a `LIMIT`, applied in the database rather than after loading every row.
+- **Read-only queries run inside `START TRANSACTION READ ONLY`** on the plugin side, because `WITH … DELETE` and `EXPLAIN ANALYZE` execute despite a harmless first keyword; if that transaction cannot be opened, those statements are refused rather than run.
+- An unbounded SELECT gets a `LIMIT`, applied in the database rather than after loading every row. A `LIMIT` inside a subquery does not count as one.
 - Mutations need three independent things: `allow_mutation: true`, a valid `confirm_token`, and `WPXMCP_ALLOW_SQL_WRITES` in `wp-config.php`.
 
 ### WP-CLI
@@ -74,21 +78,28 @@ The surfaces that carry the most risk, and where the guardrails below concentrat
 - `wp eval` is not available at all: arbitrary PHP has no path through the WP-CLI emulation.
 - **`search-replace` must be dry-run first — enforced by the plugin**, not only the server: a real run is refused unless the same user dry-ran the same replacement within the last ten minutes, and the dry run is consumed. It never touches the plugin's own `wpxmcp_` options, and leaves corrupt serialised values alone rather than destroying them.
 - The server's dry-run detection parses the command exactly as the plugin does, so `--dry-run-x`, a quoted `--dry-run` or `--dry-run=0` cannot pass for a dry run.
+- **Users cannot be escalated.** `user meta` cannot read session tokens or application passwords, or write capability and level keys; role changes need `promote_user` and cannot demote the calling user or the last administrator.
+- **A failed install is a failure.** Plugin and theme installs report an error unless WordPress confirms success.
 - **Protected options** cannot be updated or deleted: see [Themes and code](#themes-and-code).
 
 ### Themes and code
 - **Writing to a live theme is refused** unless explicitly overridden. The workflow is draft → preview → publish. Only wpxmcp drafts can be published, and a theme with a broken header or missing parent is refused before anything changes.
-- **Publishing backs up the previous theme first**, and aborts entirely if that backup fails. A partial copy is treated as a failure and removed.
+- **Publishing backs up the previous theme first**, and aborts entirely if that backup fails. A partial copy is treated as a failure and removed. A draft cloned from the active theme is published **in place** — the live directory keeps its name — so menus, widgets, theme mods and Site Editor customisations stay attached. Files are written atomically (temp file, then rename), and the three newest backups are kept.
+- **Preview links are short-lived**: one hour, stored only as a keyed hash, and served with no-cache headers.
 - **PHP is syntax-checked before it is written**, so a parse error is reported instead of fataling the site.
 - **Path traversal is blocked**: theme names must be a single path segment (not `.` or `..`); paths with `..`, null bytes, drive letters or stream wrappers are refused; the target is resolved through its nearest existing ancestor so a symlink cannot escape; extensions are allowlisted. Symlinks are never copied into drafts or backups.
 - **Generated themes cannot be injected into.** Names, descriptions and authors are reduced to one comment-safe line before they reach `style.css` or a PHP docblock, and design tokens cannot close the CSS rule they sit in.
-- **Snippets are always created disabled** and can only be activated by a human in wp-admin. **Changing an active snippet's code disables it** until it is reviewed again. A snippet that throws, or causes a fatal error, disables itself. If the site is still down, `define( 'WPXMCP_SAFE_MODE', true );` in `wp-config.php` skips every snippet.
+- **Snippets are always created disabled** and can only be activated by a human in wp-admin; a token-authenticated admin request cannot do it. **Creating a snippet or changing its code requires `edit_plugins`**, so `DISALLOW_FILE_EDIT` switches it off. **Changing an active snippet's code disables it** until it is reviewed again. A snippet that throws, or causes a fatal error (including from a hook it registered), disables itself. If the site is still down, `define( 'WPXMCP_SAFE_MODE', true );` in `wp-config.php` skips every snippet.
+- **Protected option names are matched strictly.** An empty name, or one containing anything but printable ASCII, is refused — a database collation could otherwise fold `sitéurl` onto `siteurl`.
 - **Protected options.** One list, shared by every write path in the plugin (`/options`, WP-CLI `option update` and `option delete`, editable fields, options cleanup, plugin settings writes and restores): `siteurl`, `home`, `active_plugins`, `active_sitewide_plugins`, `template`, `stylesheet`, `cron`, `db_version`, `rewrite_rules`, `upload_path`, `upload_url_path`, `default_role`, any `*_user_roles`, the auth/secure_auth/logged_in/nonce keys and salts, and everything prefixed `wpxmcp_` — so the snippet store cannot be switched on and the audit log cannot be erased through an option write. The server's `set_option` refuses a similar list before a request is made.
 
 ### Outbound requests
 - **Page fetches stay on the site.** `get_page_html`, `check_accessibility`, `profile_url`, `purge_cache` verification, `security_audit` probes, SEO checks and the wp-admin fetches behind `admin_page` resolve their target against the configured site and refuse any other host. Relative inputs are always paths (`//evil.example` and `\\evil.example` cannot become another host), and every redirect hop is re-checked; a redirect off the site is reported, not followed.
 - **Downloads refuse private addresses.** `create_media` with `url` and `check_links` for external links accept only http(s), and refuse loopback, private, link-local (including cloud metadata), CGNAT, multicast and reserved addresses — IPv4, IPv6 and IPv4-mapped forms, including obfuscated literals — and `localhost`, `.local`, `.internal`, `.lan`, `.home.arpa` and single-label hostnames. Every redirect hop is re-validated.
-- **DNS rebinding is checked on Node.** Before connecting, the local server resolves the hostname and refuses it if any address is private. Workers have no DNS lookup in this code path, so there the check is on the hostname and IP literal only.
+- **Resolution is checked on Node.** Before connecting, the local server resolves the hostname and refuses it if any address is private. Workers have no DNS lookup in this code path, so there the check is on the hostname and IP literal only. (See Known limitations for the gap that remains.)
+- **Site headers stay on HTTPS.** Custom headers such as Cloudflare Access tokens are withheld from a plain-http hop of an https site.
+- **Pages are parsed in linear time.** HTML from a site is attacker-influenced, so tags are located by scanning rather than by backtracking regular expressions, each tag is bounded, and nesting depth is capped.
+- **Local files are media only.** `create_media` with `file_path` refuses dot-files and dot-directories, anything inside `WPX_HOME`, extensionless files, `.json`/`.xml`, keys, devices and directories, resolves symlinks before judging, checks the size before reading, and can be confined with `WPX_UPLOAD_ROOTS`.
 - **`WPX_ALLOW_PRIVATE_URLS=true`** lifts the private-address refusal for a trusted intranet. The configured WordPress host is always allowed without it, so a local development site works.
 - **Bodies are capped** and read as a stream, so a huge or endless response cannot exhaust memory: 5 MB for `get_page_html`, 1 MB or less for SEO and link checks, at most 256 KB for security probes, 128 MB for a media download.
 - **External services are named, and optional.** `security_audit` sends the core version and the slugs of installed plugins and themes to the public WPVulnerability API (`include_vulnerabilities: false` turns it off); plugin and theme search call WordPress.org; stock-photo search calls the provider you configured. Beyond those, the server contacts only your sites and the URLs a tool is explicitly given or asked to check (`create_media` downloads, `check_links` external links).
@@ -105,6 +116,7 @@ The surfaces that carry the most risk, and where the guardrails below concentrat
 - **No lingering session.** An admin token authenticates that one request in memory: no `Set-Cookie` header reaches the caller, the token is removed from the request so WordPress does not echo it into forms or redirects, and the session created for the request is destroyed at shutdown. The session is derived from the user and a per-operation flow id, so the requests of one form submission share it (the form's nonce stays valid) while separate operations never do.
 - **Reports are private.** A profile report can be collected only by the user who requested it, and is deleted when read unless `keep` is passed.
 - **Viewing, not acting.** An admin token for a GET request cannot carry a nonce parameter — such a URL performs an action (activate, delete, trash) rather than showing a screen — and admin tokens cannot POST to network-admin screens.
+- **Dangerous screens are refused by the plugin itself**, not only by the server: plugins, themes, users, import and export, updates and the snippet screen cannot be POSTed to with a token, a token works only under `/wp-admin/`, and a settings save made through one cannot change a protected option.
 - **Ordinary traffic is unaffected**: requests without the parameter pay one `isset()` check, and invalid tokens are ignored silently.
 
 ### Plugin settings and admin forms
@@ -130,6 +142,7 @@ The surfaces that carry the most risk, and where the guardrails below concentrat
 
 ### Auditing
 - An append-only JSONL log locally (`~/.wpxmcp/audit.log.jsonl`), readable via `get_audit_log`.
+- On Workers with a `WPX_AUDIT` KV binding, one KV entry per action, readable via `get_audit_log`.
 - An independent append-only record on each WordPress site, kept by the companion plugin (the last 500 entries in the `wpxmcp_audit_log` option), including every admin token issued and used, settings write and restore, cache purge, options cleanup and WP-CLI write.
 
 ---
@@ -151,7 +164,7 @@ The surfaces that carry the most risk, and where the guardrails below concentrat
 - **Three runtime dependencies**: `@modelcontextprotocol/server`, `undici` (used only on Node, for `allowInsecureTLS`) and `zod`. The Worker bundle has nothing else.
 - **Dependabot** opens weekly npm updates: development dependencies grouped by minor and patch, production dependencies grouped by patch, and the pinned GitHub Actions monthly.
 - **Major versions are taken deliberately**, never automatically, for `@modelcontextprotocol/*` (they set the protocol revisions this server speaks), `undici` (it must match the undici inside Node's own fetch) and `@types/node` (it tracks the oldest supported Node).
-- **CI** type-checks, builds and tests on Node 20, 22 and 24, lints the plugin on PHP 7.4 and 8.3, and builds the Worker, on every push to `main` and every pull request against it.
+- **CI** type-checks, builds and tests on Node 22, 24 and 26, audits production dependencies, lints the plugin on PHP 7.4, 8.3 and 8.6, and builds the Worker, on every push to `main` and every pull request against it.
 
 ---
 
@@ -163,6 +176,8 @@ The surfaces that carry the most risk, and where the guardrails below concentrat
 - **Raw SQL bypasses WordPress hooks**, so caches are not invalidated and plugin logic does not run. Tools that expose it say so.
 - **A plugin settings write may skip the plugin's validation** when the plugin registers its sanitizer only inside wp-admin. The tool detects and reports this; the plugin's own settings screen, through `submit_admin_form`, is the sanitized path.
 - **Secret redaction is pattern-based.** A secret stored under an innocuous key, or an option whose whole value is a secret, is not masked.
+- **DNS rebinding between check and connect is not closed.** The hostname is resolved and checked, then fetched; a name that changes its answer in between could still reach a private address. Keep `create_media` by URL and `check_links` away from untrusted input on servers with sensitive internal services.
+- **The WP-CLI emulation implements a subset of each command's flags.** An unsupported flag or extra argument may be ignored rather than rejected — `search-replace` always covers posts, meta, options, comments and terms, whatever table is named. Read the dry run.
 - **Workers audit logging is best-effort** unless you bind KV — isolates are evicted freely. The site-side log does not have this limitation.
 - **Caches outside WordPress are out of reach.** `purge_cache` clears what WordPress can call; a CDN or server cache in front of the site keeps its copy until purged there.
 - **`get_page_html` and `check_accessibility` do not execute JavaScript.** They read server-rendered HTML, and say so.

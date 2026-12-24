@@ -1,7 +1,9 @@
+import { siteHeadersFor } from "../lib/http-utils.js";
+import { findTags, findElements, firstTagWhere, tagAttrs, imageAltSummary } from "../lib/html-scan.js";
 import { z } from "zod";
 import { defineTool, ok, siteIdSchema, stripHtml, unwrap, trimText, type ToolContext } from "../lib/tooling.js";
-import { audit } from "../lib/safety.js";
-import type { WordPressClient } from "../lib/client.js";
+import { audit, fingerprintOp, issueConfirmation, consumeConfirmation } from "../lib/safety.js";
+import { methodOverride, type WordPressClient } from "../lib/client.js";
 import { readCapped } from "../lib/http-utils.js";
 
 /** Largest page body get_page_html will read, so a huge or endless response cannot exhaust memory. */
@@ -43,21 +45,74 @@ export function resolveSiteUrl(siteUrl: string, input: string): URL {
   return target;
 }
 
+/** Core collections where a write changes who can log in, what code runs, or site-wide configuration. */
+const SENSITIVE_WRITE_ROUTES = /^\/wp\/v2\/(users|plugins|themes|settings|application-passwords)(\/|$)/;
+
+/** A route as WordPress will match it: decoded, lower-cased, single slashes, no query. */
+function canonicalRoute(route: string): string {
+  let path = String(route ?? "").split("?")[0];
+  try {
+    path = decodeURIComponent(path);
+  } catch {
+    /* leave it as written */
+  }
+  path = `/${path}`.replace(/\/+/g, "/").toLowerCase();
+  return path.length > 1 ? path.replace(/\/$/, "") : path;
+}
+
+export interface RestPolicy {
+  /** Set when the call must not go through rest_api at all. */
+  refuse?: string;
+  /** Set when the call needs a confirm_token; describes why. */
+  confirm?: string;
+}
+
+/**
+ * What rest_api may do directly. It is the escape hatch for routes no tool
+ * covers — not a way around the guards the dedicated tools enforce.
+ *
+ *  - Writes to the companion plugin's namespace are refused: every one of those
+ *    routes has a tool that adds a preview, a protected-option check or a SQL
+ *    inspection which a raw call would skip.
+ *  - Deletes, and writes to users, plugins, themes, settings and application
+ *    passwords, need a confirm_token.
+ *  - /batch/v1 is judged by the requests it wraps.
+ */
+export function restPolicy(method: string, route: string, body: unknown, helperNamespace = "wpxmcp/v1"): RestPolicy {
+  const path = canonicalRoute(route);
+  const verb = method.toUpperCase();
+  const writes = verb !== "GET" && verb !== "HEAD";
+  if (!writes) return {};
+
+  const helper = `/${helperNamespace.toLowerCase().replace(/^\/+|\/+$/g, "")}`;
+  if (path === helper || path.startsWith(`${helper}/`)) {
+    return { refuse: `Writes to the companion plugin's routes (${helper}/…) are not available through rest_api, because each has a dedicated tool that adds the preview, confirmation and protected-option checks a raw call would skip. Use that tool instead — execute_sql_query, run_wp_cli, set_option, set_content_meta, write_theme_file, code_snippet, update_plugin_settings, submit_admin_form and so on.` };
+  }
+
+  if (path.startsWith("/batch/")) {
+    const requests = (body as any)?.requests;
+    if (!Array.isArray(requests)) return {};
+    let confirm: string | undefined;
+    for (const sub of requests) {
+      const inner = restPolicy(String(sub?.method ?? "POST"), String(sub?.path ?? ""), sub?.body, helperNamespace);
+      if (inner.refuse) return inner;
+      confirm ??= inner.confirm;
+    }
+    return confirm ? { confirm: `a batch containing a request that ${confirm}` } : {};
+  }
+
+  if (verb === "DELETE") return { confirm: "deletes a resource" };
+  if (SENSITIVE_WRITE_ROUTES.test(path)) return { confirm: "changes users, plugins, themes, site settings or application passwords" };
+  return {};
+}
+
 /**
  * The method WordPress will actually dispatch. The REST server honours a
  * `_method` query parameter as a method override on any request, so a "GET"
  * carrying `_method=DELETE` is a delete — and must be treated as a write.
  */
 export function effectiveRestMethod(method: string, route: string, query?: Record<string, unknown>): string {
-  let override: string | undefined;
-  const q = route.indexOf("?");
-  if (q >= 0) {
-    for (const [k, v] of new URLSearchParams(route.slice(q + 1))) if (k.toLowerCase() === "_method") override = v;
-  }
-  for (const [k, v] of Object.entries(query ?? {})) {
-    if (k.toLowerCase() === "_method" && v !== undefined && v !== null && v !== "") override = String(v);
-  }
-  return (override ?? method).toUpperCase();
+  return (methodOverride(route, query) ?? method).toUpperCase();
 }
 
 
@@ -257,7 +312,7 @@ export function siteConfigTools(ctx: ToolContext) {
         try {
           for (;;) {
             res = await fetch(current, {
-              headers: { "User-Agent": "wpxmcp/2.0 (page inspector)", Accept: "text/html", ...(client.site.headers ?? {}) },
+              headers: { "User-Agent": "wpxmcp/2.1 (page inspector)", Accept: "text/html", ...siteHeadersFor(client.site, current) },
               redirect: "manual",
               signal: AbortSignal.timeout(timeoutMs),
             });
@@ -301,41 +356,45 @@ export function siteConfigTools(ctx: ToolContext) {
         if (mode === "html") return ok({ ...base, html: trimText(html, max_chars) });
         if (mode === "text") return ok({ ...base, text: trimText(stripHtml(html), max_chars) });
 
+        const lower = html.toLowerCase();
+        const meta = (attr: string, value: string) => firstTagWhere(html, "meta", attr, value, lower)?.content;
         const head = {
-          title: /<title[^>]*>([\s\S]*?)<\/title>/i.exec(html)?.[1]?.trim(),
-          meta_description: /<meta[^>]+name=["']description["'][^>]+content=["']([^"']*)["']/i.exec(html)?.[1],
-          canonical: /<link[^>]+rel=["']canonical["'][^>]+href=["']([^"']*)["']/i.exec(html)?.[1],
-          robots: /<meta[^>]+name=["']robots["'][^>]+content=["']([^"']*)["']/i.exec(html)?.[1],
-          og_title: /<meta[^>]+property=["']og:title["'][^>]+content=["']([^"']*)["']/i.exec(html)?.[1],
-          og_description: /<meta[^>]+property=["']og:description["'][^>]+content=["']([^"']*)["']/i.exec(html)?.[1],
-          og_image: /<meta[^>]+property=["']og:image["'][^>]+content=["']([^"']*)["']/i.exec(html)?.[1],
-          viewport: /<meta[^>]+name=["']viewport["'][^>]+content=["']([^"']*)["']/i.exec(html)?.[1],
-          lang: /<html[^>]+lang=["']([^"']*)["']/i.exec(html)?.[1],
+          title: findElements(html, "title", lower)[0]?.inner.trim(),
+          meta_description: meta("name", "description"),
+          canonical: firstTagWhere(html, "link", "rel", "canonical", lower)?.href,
+          robots: meta("name", "robots"),
+          og_title: meta("property", "og:title"),
+          og_description: meta("property", "og:description"),
+          og_image: meta("property", "og:image"),
+          viewport: meta("name", "viewport"),
+          lang: findTags(html, "html", lower)[0] ? tagAttrs(findTags(html, "html", lower)[0].tag).lang : undefined,
         };
         if (mode === "head") return ok({ ...base, head });
 
-        const headings = [...html.matchAll(/<h([1-6])[^>]*>([\s\S]*?)<\/h\1>/gi)]
-          .map((m) => ({ level: Number(m[1]), text: stripHtml(m[2]).slice(0, 160) }))
-          .filter((h) => h.text);
-        const images = [...html.matchAll(/<img\b[^>]*>/gi)].map((m) => m[0]);
-        const imagesMissingAlt = images.filter((tag) => !/\balt\s*=\s*["'][^"']+["']/i.test(tag)).length;
+        const headings = [1, 2, 3, 4, 5, 6]
+          .flatMap((level) => findElements(html, `h${level}`, lower).map((el) => ({ level, index: el.index, text: stripHtml(el.inner).slice(0, 160) })))
+          .filter((h) => h.text)
+          .sort((a, b) => a.index - b.index)
+          .map(({ level, text }) => ({ level, text }));
+        const alt = imageAltSummary(html, lower);
 
         return ok({
           ...base,
           head,
           h1_count: headings.filter((h) => h.level === 1).length,
           headings: headings.slice(0, 60),
-          image_count: images.length,
-          images_missing_alt: imagesMissingAlt,
+          image_count: alt.total,
+          images_missing_alt: alt.missing,
+          images_decorative_alt: alt.decorative,
           script_count: (html.match(/<script\b/gi) ?? []).length,
-          stylesheet_count: (html.match(/<link[^>]+rel=["']stylesheet["']/gi) ?? []).length,
-          generator: /<meta[^>]+name=["']generator["'][^>]+content=["']([^"']*)["']/i.exec(html)?.[1],
+          stylesheet_count: findTags(html, "link", lower).filter((t) => /\bstylesheet\b/i.test(tagAttrs(t.tag).rel ?? "")).length,
+          generator: meta("name", "generator"),
           notes: [
             "This is the server-rendered HTML. Anything a JavaScript framework injects on the client will not appear here.",
             headings.filter((h) => h.level === 1).length !== 1
               ? `This page has ${headings.filter((h) => h.level === 1).length} h1 elements; exactly one is the usual convention.`
               : null,
-            imagesMissingAlt > 0 ? `${imagesMissingAlt} of ${images.length} images have no alt text.` : null,
+            alt.missing > 0 ? `${alt.missing} of ${alt.total} images have no alt attribute.` : null,
           ].filter(Boolean),
         });
       },
@@ -474,7 +533,7 @@ export function siteConfigTools(ctx: ToolContext) {
       name: "rest_api",
       title: "Call any REST endpoint",
       description:
-        "Call any WordPress REST endpoint directly — the escape hatch for anything the dedicated tools do not cover, including routes registered by plugins such as WooCommerce, Yoast or ACF. Use discover_rest_routes first to find valid routes rather than guessing: an invented route returns rest_no_route and tells you nothing.",
+        "Call any WordPress REST endpoint directly — the escape hatch for anything the dedicated tools do not cover, including routes registered by plugins such as WooCommerce, Yoast or ACF. Use discover_rest_routes first to find valid routes rather than guessing: an invented route returns rest_no_route and tells you nothing. DELETE requests, and writes to users, plugins, themes, settings and application passwords, are two-step: the first call sends nothing and returns a confirm_token. Writes to the companion plugin's own routes are refused — use the dedicated tool.",
       schema: {
         site_id: siteIdSchema,
         route: z.string().describe("Route including its namespace, e.g. \"/wc/v3/orders\" or \"/wp/v2/posts/12\"."),
@@ -482,12 +541,35 @@ export function siteConfigTools(ctx: ToolContext) {
         query: z.record(z.string(), z.any()).optional().describe("Query string parameters."),
         body: z.record(z.string(), z.any()).optional().describe("JSON request body for write methods."),
         max_chars: z.number().int().min(100).optional().default(40000).describe("Truncate the response at this many characters."),
+        confirm_token: z.string().optional().describe("Token from this tool's preview. Needed for DELETE and for writes to users, plugins, themes, settings and application passwords; omit it to get the preview."),
       },
-      handler: async ({ site_id, route, method, query, body, max_chars }) => {
+      handler: async ({ site_id, route, method, query, body, max_chars, confirm_token }) => {
         const client = site(site_id);
         const effective = effectiveRestMethod(method, route, query);
         const writes = effective !== "GET" && effective !== "HEAD";
         if (writes) client.assertWritable(`rest_api ${effective} ${route}`);
+
+        if (writes) {
+          const policy = restPolicy(effective, route, body, client.site.helperNamespace);
+          if (policy.refuse) {
+            audit({ site: client.site.id, tool: "rest_api", action: `${effective} ${route}`, target: route, outcome: "refused", detail: "companion route" });
+            throw new Error(policy.refuse);
+          }
+          if (policy.confirm) {
+            const fingerprint = fingerprintOp(["rest_api", client.site.id, effective, route, query ?? null, body ?? null]);
+            if (!confirm_token) {
+              const token = await issueConfirmation(client.site.id, `rest_api ${effective} ${route}`, fingerprint);
+              audit({ site: client.site.id, tool: "rest_api", action: `${effective} ${route}`, target: route, outcome: "dry-run" });
+              return ok({ sent: false, requires_confirmation: true, method: effective, route, query, body, reason: `This request ${policy.confirm}.`, confirm_token: token },
+                "Nothing was sent. Check this is what the user asked for, then repeat the identical call with this confirm_token. The token is valid for 10 minutes and only for these exact arguments.");
+            }
+            const check = await consumeConfirmation(confirm_token, fingerprint);
+            if (!check.valid) {
+              audit({ site: client.site.id, tool: "rest_api", action: `${effective} ${route}`, target: route, outcome: "refused", detail: check.reason });
+              return ok({ sent: false, refused: true, reason: check.reason }, "The confirmation was not accepted, so nothing was sent.");
+            }
+          }
+        }
         const res = await client.request<any>(route, { method, query, body });
         if (writes) {
           audit({ site: client.site.id, tool: "rest_api", action: `${effective} ${route}`, target: route, outcome: "ok" });

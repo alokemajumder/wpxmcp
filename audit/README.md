@@ -59,7 +59,9 @@ node audit/run.mjs      # the main sweep: reads, writes, refusals, error paths
 node audit/run2.mjs     # widgets, templates, global styles, revisions,
                         # theme scaffolding, activation + rollback
 node audit/run3.mjs     # dry-run → confirm → apply, for bulk, SQL and search-replace
-# (npm run audit runs all three in that order)
+node audit/run4.mjs     # diagnostics, profiling, introspection, plugin control
+node audit/run5.mjs     # hardening: each guard attacked through the tool and against the plugin directly
+# (npm run audit runs all five in that order)
 ```
 
 **Both protocol eras.** The stdio suites connect through `audit/harness.mjs`, which uses the SDK v2 client (`@modelcontextprotocol/client`) and, by default, negotiates the **2026-07-28** revision. Run them a second time over the **2025-era** `initialize` handshake:
@@ -68,6 +70,8 @@ node audit/run3.mjs     # dry-run → confirm → apply, for bulk, SQL and searc
 WPX_AUDIT_ERA=legacy node audit/run.mjs
 WPX_AUDIT_ERA=legacy node audit/run2.mjs
 WPX_AUDIT_ERA=legacy node audit/run3.mjs
+WPX_AUDIT_ERA=legacy node audit/run4.mjs
+WPX_AUDIT_ERA=legacy node audit/run5.mjs
 ```
 
 **The Worker.** `audit/worker.mjs` talks to a running Worker over HTTP with two SDK v2 clients at once — one pinned to 2026-07-28, one on the legacy handshake — and checks that a confirmation token issued on one era is accepted on the other. It defaults to `http://127.0.0.1:8802`; `npm run cf:dev` listens on 8787 unless told otherwise, so either start it with `npx wrangler dev --port 8802` or set `WPX_AUDIT_URL`. Give it the same token the Worker is using — nothing is hardcoded:
@@ -97,6 +101,10 @@ Not merely "the call returned". Each check validates the *shape and meaning* of 
 Refusals are asserted just as carefully. A guard that fails open is worse than no guard, so the suites confirm that live-theme writes, path traversal, disallowed extensions, protected options, non-allowlisted commands, shell metacharacters, stacked SQL and unconfirmed destructive operations are each refused, **and** that the message explains why.
 
 ## Bugs these found that unit tests could not
+
+- An option guard that called the audit log, which wrote an option, which called the guard — infinite recursion on a settings save
+- WordPress 7.2 registering six core abilities where the suite expected three
+- A non-handler export in the Worker entry point, which `workerd` rejects at startup although `tsc` and the unit tests accept it
 
 - Ability routes matching the published docs but not core's actual registration
 - Ability calls using the wrong HTTP verb, which core rejects with 405

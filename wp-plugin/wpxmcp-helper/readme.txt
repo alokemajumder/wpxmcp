@@ -2,9 +2,9 @@
 Contributors: wpxmcp
 Tags: mcp, ai, rest-api, wp-cli, developer
 Requires at least: 6.0
-Tested up to: 7.1
+Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 2.0.0
+Stable tag: 2.1.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -79,6 +79,18 @@ Not accidentally. Theme edits go to a draft; publishing is a separate, explicitl
 Not accidentally. Settings writes and form submissions first return a preview and a confirmation token that must be sent back, the previous value is backed up, and the screens that install, delete or edit plugins and themes, create or delete users, export the site or run updates are refused.
 
 == Changelog ==
+
+= 2.1.0 =
+* Tested with WordPress 7.2 and PHP 7.4 to 8.6. Text domain is now wpxmcp-helper.
+* New: uninstall.php removes the plugin's options, transients and draft or backup themes when the plugin is deleted. Define WPXMCP_KEEP_DATA to keep them.
+* New: a draft cloned from the active theme is published in place, so menus, widgets and Site Editor customisations stay attached. Only the three newest backups are kept.
+* Security: creating a snippet or changing its code requires edit_plugins; admin-token requests cannot activate snippets.
+* Security: admin tokens cannot POST to plugin, theme, user, import, export, update or snippet screens, work only under /wp-admin/, and cannot change protected options.
+* Security: SQL refuses SLEEP, BENCHMARK and lock functions, applies a statement timeout, redacts password hashes, and no longer lets a LIMIT inside a subquery lift the row cap.
+* Security: WP-CLI user meta cannot read session tokens or write capabilities; role changes cannot demote yourself or the last administrator; search-replace never instantiates classes and skips protected options.
+* Security: option names that are empty or not plain ASCII are treated as protected; preview links last one hour and are stored hashed.
+* Fix: a failed plugin or theme install is reported as a failure.
+* Fix: purging one URL works on subdirectory installs. Theme files are written atomically and opcache is invalidated.
 
 = 2.0.0 =
 * New: error log with grouping and attribution, a fatal-error recorder, cache purges, security and backup facts.

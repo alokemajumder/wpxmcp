@@ -1,3 +1,4 @@
+import { siteHeadersFor } from "../lib/http-utils.js";
 import { z } from "zod";
 import { defineTool, ok, siteIdSchema, type ToolContext, type ToolSpec } from "../lib/tooling.js";
 import { audit } from "../lib/safety.js";
@@ -12,7 +13,7 @@ import {
   scoreFindings, securityHeaderFindings, sortFindings, SEVERITY_ORDER, wpOrgSlug,
 } from "../lib/ops-security.js";
 
-const USER_AGENT = "wpxmcp/2.0 (ops probe)";
+const USER_AGENT = "wpxmcp/2.1 (ops probe)";
 const PROBE_TIMEOUT_MS = 10_000;
 const VULN_API = "https://www.wpvulnerability.net";
 const VULN_CONCURRENCY = 4;
@@ -57,7 +58,7 @@ async function probe(client: WordPressClient, url: URL | string, init: { method?
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), PROBE_TIMEOUT_MS);
     try {
-      const headers: Record<string, string> = { "User-Agent": USER_AGENT, Accept: "*/*", ...(client.site.headers ?? {}) };
+      const headers: Record<string, string> = { "User-Agent": USER_AGENT, Accept: "*/*", ...siteHeadersFor(client.site, current) };
       if (init.contentType) headers["Content-Type"] = init.contentType;
       const res = await fetch(current.toString(), {
         method: init.method ?? "GET", headers, body: init.body, redirect: "manual", signal: controller.signal,
@@ -441,7 +442,7 @@ export function opsTools(ctx: ToolContext): Array<ToolSpec<any>> {
           throw new Error(`purge_cache only purges pages on the configured site (${new URL(client.site.url).origin}); "${url}" points elsewhere.`);
         }
         const ns = await requireHelper(client, "purge_cache");
-        const res = await helperCall("purge_cache", () => client.post<any>(`/${ns}/cache/purge`, { scope, url: scope === "url" ? target.toString() : undefined }));
+        const res = await helperCall("purge_cache", () => client.post<any>(`/${ns}/cache/purge`, { scope, url: scope === "url" ? target.pathname + target.search : undefined }));
         const data = res.data ?? {};
         audit({ site: client.site.id, tool: "purge_cache", action: scope, target: scope === "url" ? target.toString() : "all", outcome: "ok", detail: `${(data.purged ?? []).join(", ")}${data.errors?.length ? ` | errors: ${data.errors.length}` : ""}`.slice(0, 300) });
 

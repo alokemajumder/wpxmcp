@@ -37,10 +37,15 @@ const FORBIDDEN_SUBMIT = [
   { re: /^plugin-editor\.php/, why: "editing plugin files" },
   { re: /^theme-editor\.php/, why: "editing theme files" },
   { re: /^theme-install\.php/, why: "installing themes" },
-  { re: /^users\.php.*action=delete/, why: "deleting users" },
+  { re: /^themes\.php/, why: "switching or deleting themes" },
+  { re: /^users\.php/, why: "deleting users or changing their roles" },
   { re: /^user-new\.php/, why: "creating users" },
-  { re: /^tools\.php.*page=export/, why: "exporting the site" },
-  { re: /^update-core\.php/, why: "running core/plugin/theme updates" },
+  { re: /^(user-edit|profile)\.php/, why: "changing a user's role, email or password" },
+  { re: /^export\.php|^(tools|admin)\.php.*[?&]page=export/, why: "exporting the site" },
+  { re: /^import\.php/, why: "importing content" },
+  { re: /^update(-core)?\.php/, why: "running core/plugin/theme updates" },
+  // Snippets are activated by a person in the browser — that is the review step.
+  { re: /^(tools|admin)\.php.*[?&]page=wpxmcp-/, why: "wpxmcp's own screens (snippet activation is a human step in wp-admin)" },
 ];
 
 /** Where a settings form may post: options.php, admin-post.php, or a wp-admin screen. */
@@ -91,7 +96,7 @@ async function tokenisedRequest(
 
   const timeoutMs = client.site.timeoutMs ?? 60_000;
   const headers: Record<string, string> = {
-    "User-Agent": "wpxmcp/2.0 (admin)",
+    "User-Agent": "wpxmcp/2.1 (admin)",
     Accept: "text/html,*/*;q=0.8",
     ...(client.site.headers ?? {}),
   };

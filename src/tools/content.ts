@@ -601,6 +601,7 @@ export function contentTools(ctx: ToolContext) {
     /* ---------------------------------------------------------------- */
     defineTool({
       name: "create_content",
+      destructive: false,
       title: "Create content",
       description:
         "Create a post, page, or any custom post type. Content is created as a DRAFT unless you explicitly pass status: \"publish\" — this server never publishes to a live site implicitly. Schedule by passing status: \"future\" with a future `date`. Taxonomy terms can be given by name and are created if missing.",

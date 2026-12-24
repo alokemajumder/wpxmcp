@@ -336,6 +336,16 @@ class WPXMCP_Profiler {
 		if ( ! $user || ! user_can( $user, WPXMCP_ADMIN_CAP ) ) {
 			return;
 		}
+		// The same bar as every REST route: a network super admin on multisite.
+		if ( is_multisite() && ! is_super_admin( $user->ID ) ) {
+			return;
+		}
+		// Profiling observes a page being rendered. A token never turns a POST,
+		// PUT or DELETE into an authenticated request.
+		$request_method = isset( $_SERVER['REQUEST_METHOD'] ) ? strtoupper( (string) $_SERVER['REQUEST_METHOD'] ) : 'GET'; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
+		if ( 'GET' !== $request_method && 'HEAD' !== $request_method ) {
+			return;
+		}
 
 		$this->active    = $req;
 		$this->hash      = $hash;

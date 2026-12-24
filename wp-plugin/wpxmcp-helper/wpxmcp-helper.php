@@ -3,13 +3,13 @@
  * Plugin Name:       wpxmcp Helper
  * Plugin URI:        https://github.com/alokemajumder/wpxmcp
  * Description:       Companion plugin for the wpxmcp MCP server. Exposes the things core REST does not: emulated WP-CLI, guarded SQL, theme files and sandboxed drafts, error logs and cache purges, request profiling, developer introspection, plugin settings and admin screens, unregistered post meta, options, snippets and editable fields.
- * Version:           2.0.0
+ * Version:           2.1.0
  * Requires at least: 6.0
  * Requires PHP:      7.4
  * Author:            wpxmcp
  * License:           GPL-2.0-or-later
  * License URI:       https://www.gnu.org/licenses/gpl-2.0.html
- * Text Domain:       wpxmcp
+ * Text Domain:       wpxmcp-helper
  *
  * @package wpxmcp
  */
@@ -18,7 +18,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
-define( 'WPXMCP_VERSION', '2.0.0' );
+define( 'WPXMCP_VERSION', '2.1.0' );
 define( 'WPXMCP_NAMESPACE', 'wpxmcp/v1' );
 define( 'WPXMCP_FILE', __FILE__ );
 define( 'WPXMCP_DIR', plugin_dir_path( __FILE__ ) );
@@ -65,14 +65,26 @@ add_action( 'plugins_loaded', 'wpxmcp_init' );
  * @return bool
  */
 function wpxmcp_is_protected_option( $name ) {
-	// MySQL compares option names case-insensitively and ignores trailing spaces.
-	$name = strtolower( trim( (string) $name ) );
+	$name = (string) $name;
+
+	// MySQL compares option names case-insensitively and ignores trailing
+	// spaces — and the default WordPress collations ignore accents too, so
+	// "sitéurl" names the same row as "siteurl". No legitimate option needs a
+	// character outside printable ASCII, so any such name is treated as
+	// protected rather than compared: nothing it could alias is then reachable.
+	if ( '' === trim( $name ) || preg_match( '/[^\x21-\x7E]/', trim( $name ) ) ) {
+		return true;
+	}
+	$name = strtolower( trim( $name ) );
 
 	$protected = array(
 		// Lock-out or broken connection.
 		'siteurl', 'home', 'active_plugins', 'active_sitewide_plugins', 'template', 'stylesheet',
 		// Core state that is regenerated or migrated by WordPress itself.
-		'cron', 'db_version', 'rewrite_rules',
+		'cron', 'db_version', 'rewrite_rules', 'initial_db_version', 'db_upgraded',
+		// Plugin bookkeeping: uninstall_plugins maps a plugin to the callback
+		// WordPress will call when it is deleted.
+		'uninstall_plugins', 'recently_activated',
 		// Where uploads are written — pointing it elsewhere writes files outside wp-content.
 		'upload_path', 'upload_url_path',
 		// Privilege: the role every new account receives.
@@ -91,6 +103,26 @@ function wpxmcp_is_protected_option( $name ) {
 	}
 
 	return 0 === strpos( $name, 'wpxmcp_' );
+}
+
+/**
+ * What an option read returns: the value, or a placeholder for the few options
+ * that exist only to hold secrets.
+ *
+ * wpxmcp_settings_backup_* keeps the previous values of plugin settings so a
+ * change can be undone — including API keys and passwords that the settings
+ * tools mask when they show them. Reading the backup directly must not be a
+ * way around that mask.
+ *
+ * @param string $name Option name.
+ * @return mixed
+ */
+function wpxmcp_read_option( $name ) {
+	$lower = strtolower( trim( (string) $name ) );
+	if ( 0 === strpos( $lower, 'wpxmcp_settings_backup_' ) || 'wpxmcp_preview_tokens' === $lower ) {
+		return '[withheld: internal wpxmcp state that may contain secrets — use restore_plugin_settings]';
+	}
+	return get_option( $name );
 }
 
 /**
@@ -123,25 +155,56 @@ function wpxmcp_audit( $action, $context = array() ) {
 }
 
 /**
- * Activation — create the working directories the theme draft workflow needs.
+ * Activation.
+ *
+ * Refuses to activate where the plugin cannot work, with a message that says
+ * why — better than a fatal on the first request.
  */
 function wpxmcp_activate() {
-	$uploads = wp_upload_dir();
-	$dir     = trailingslashit( $uploads['basedir'] ) . 'wpxmcp';
+	global $wp_version;
 
-	if ( ! file_exists( $dir ) ) {
-		wp_mkdir_p( $dir );
-		// Never serve anything out of the working directory.
-		file_put_contents( $dir . '/.htaccess', "Deny from all\n" ); // phpcs:ignore WordPress.WP.AlternativeFunctions
-		file_put_contents( $dir . '/index.php', "<?php // Silence is golden.\n" ); // phpcs:ignore WordPress.WP.AlternativeFunctions
+	if ( version_compare( PHP_VERSION, '7.4', '<' ) || version_compare( $wp_version, '6.0', '<' ) ) {
+		deactivate_plugins( plugin_basename( __FILE__ ) );
+		wp_die(
+			esc_html__( 'wpxmcp Helper needs WordPress 6.0 or newer and PHP 7.4 or newer.', 'wpxmcp-helper' ),
+			esc_html__( 'Plugin not activated', 'wpxmcp-helper' ),
+			array( 'back_link' => true )
+		);
 	}
 
-	add_option( 'wpxmcp_version', WPXMCP_VERSION );
+	add_option( 'wpxmcp_version', WPXMCP_VERSION, '', false );
 }
 register_activation_hook( __FILE__, 'wpxmcp_activate' );
 
 /**
- * A small admin notice so the site owner knows the plugin is live and what it does.
+ * Deactivation — drop everything short-lived. Tokens must not outlive the
+ * plugin that checks them, and a paused plugin should leave no previews open.
+ * Snippets, fields, drafts and the audit log are kept: reactivating restores
+ * the site exactly as it was. Deleting the plugin removes them (uninstall.php).
+ */
+function wpxmcp_deactivate() {
+	global $wpdb;
+
+	delete_option( 'wpxmcp_preview_tokens' );
+
+	$like = $wpdb->esc_like( '_transient_' ) . '%' . $wpdb->esc_like( 'wpxmcp_' ) . '%';
+	// phpcs:ignore WordPress.DB.DirectDatabaseQuery
+	$names = $wpdb->get_col( $wpdb->prepare( "SELECT option_name FROM {$wpdb->options} WHERE option_name LIKE %s", $like ) );
+	foreach ( (array) $names as $name ) {
+		if ( 0 === strpos( $name, '_transient_timeout_' ) ) {
+			continue;
+		}
+		$key = substr( $name, strlen( '_transient_' ) );
+		if ( 0 === strpos( $key, 'wpxmcp_' ) ) {
+			delete_transient( $key );
+		}
+	}
+}
+register_deactivation_hook( __FILE__, 'wpxmcp_deactivate' );
+
+/**
+ * A one-time notice so the site owner knows the plugin is live and what it
+ * does. Dismissing it is remembered per user.
  */
 function wpxmcp_admin_notice() {
 	if ( ! current_user_can( WPXMCP_ADMIN_CAP ) ) {
@@ -151,14 +214,38 @@ function wpxmcp_admin_notice() {
 	if ( ! $screen || 'plugins' !== $screen->id ) {
 		return;
 	}
+	if ( get_user_meta( get_current_user_id(), 'wpxmcp_notice_dismissed', true ) ) {
+		return;
+	}
+	$dismiss = wp_nonce_url( add_query_arg( 'wpxmcp_dismiss_notice', '1' ), 'wpxmcp_dismiss_notice' );
 	?>
-	<div class="notice notice-info is-dismissible">
+	<div class="notice notice-info">
 		<p>
-			<strong>wpxmcp Helper</strong> is active. It exposes the <code><?php echo esc_html( WPXMCP_NAMESPACE ); ?></code>
-			REST namespace to authenticated administrators only. Every sensitive action is recorded &mdash;
-			see <code>wpxmcp_audit_log</code> in the options table.
+			<?php
+			printf(
+				/* translators: 1: REST namespace, 2: option name. */
+				esc_html__( 'wpxmcp Helper is active. It exposes the %1$s REST namespace to authenticated administrators only, and records every sensitive action in the %2$s option.', 'wpxmcp-helper' ),
+				'<code>' . esc_html( WPXMCP_NAMESPACE ) . '</code>',
+				'<code>wpxmcp_audit_log</code>'
+			);
+			?>
+			<a href="<?php echo esc_url( $dismiss ); ?>"><?php esc_html_e( 'Dismiss', 'wpxmcp-helper' ); ?></a>
 		</p>
 	</div>
 	<?php
 }
 add_action( 'admin_notices', 'wpxmcp_admin_notice' );
+
+/**
+ * Remember that the notice was dismissed.
+ */
+function wpxmcp_dismiss_notice() {
+	if ( ! isset( $_GET['wpxmcp_dismiss_notice'] ) || ! current_user_can( WPXMCP_ADMIN_CAP ) ) {
+		return;
+	}
+	check_admin_referer( 'wpxmcp_dismiss_notice' );
+	update_user_meta( get_current_user_id(), 'wpxmcp_notice_dismissed', 1 );
+	wp_safe_redirect( remove_query_arg( array( 'wpxmcp_dismiss_notice', '_wpnonce' ) ) );
+	exit;
+}
+add_action( 'admin_init', 'wpxmcp_dismiss_notice' );

@@ -66,6 +66,92 @@ class WPXMCP_Admin {
 	private $acting_user = 0;
 
 	/**
+	 * Whether this request was authenticated by an admin token rather than by
+	 * a person's own login cookie.
+	 *
+	 * @var bool
+	 */
+	private static $token_request = false;
+
+	/**
+	 * wp-admin screens an admin token may never POST to, as [ script pattern,
+	 * query pattern or null, what it does ]. The MCP server refuses the same
+	 * screens; this is the site-side copy, so the rule does not depend on which
+	 * client is calling.
+	 *
+	 * @var array
+	 */
+	private static $forbidden_posts = array(
+		array( '#^plugins\.php$#', null, 'activating, deactivating or deleting plugins' ),
+		array( '#^plugin-install\.php$#', null, 'installing plugins' ),
+		array( '#^plugin-editor\.php$#', null, 'editing plugin files' ),
+		array( '#^theme-editor\.php$#', null, 'editing theme files' ),
+		array( '#^theme-install\.php$#', null, 'installing themes' ),
+		array( '#^themes\.php$#', null, 'switching or deleting themes' ),
+		array( '#^update(-core)?\.php$#', null, 'running core, plugin or theme updates' ),
+		array( '#^user-new\.php$#', null, 'creating users' ),
+		array( '#^users\.php$#', null, 'deleting users or changing their roles' ),
+		array( '#^(user-edit|profile)\.php$#', null, 'changing a user\'s role, email or password' ),
+		array( '#^export\.php$#', null, 'exporting the site' ),
+		array( '#^import\.php$#', null, 'importing content' ),
+		array( '#^(tools|admin)\.php$#', '/(^|&)page=wpxmcp-/', 'this plugin\'s own screens — snippets are activated by a person, in the browser' ),
+		array( '#^admin\.php$#', '/(^|&)page=export(&|$)/', 'exporting the site' ),
+	);
+
+	/**
+	 * Whether the current request is acting on an admin token.
+	 *
+	 * @return bool
+	 */
+	public static function is_token_request() {
+		return self::$token_request;
+	}
+
+	/**
+	 * The reason an admin token may not POST to a screen, or null if it may.
+	 *
+	 * @param string $path  wp-admin-relative script.
+	 * @param string $query Raw query string.
+	 * @return string|null
+	 */
+	private static function forbidden_post_reason( $path, $query ) {
+		foreach ( self::$forbidden_posts as $rule ) {
+			if ( preg_match( $rule[0], $path ) && ( null === $rule[1] || preg_match( $rule[1], (string) $query ) ) ) {
+				return $rule[2];
+			}
+		}
+		return null;
+	}
+
+	/**
+	 * On a token-authenticated request, keep the options every other write path
+	 * protects out of reach: a settings form may carry siteurl or default_role,
+	 * and options.php would save whatever was posted.
+	 *
+	 * @param mixed  $value     New value.
+	 * @param string $option    Option name.
+	 * @param mixed  $old_value Current value.
+	 * @return mixed
+	 */
+	public static function guard_protected_option( $value, $option, $old_value ) {
+		// The plugin's own state is written by the plugin itself during these
+		// requests (the audit log, settings backups), so it is not guarded here;
+		// the screens that could post it are on the forbidden list instead.
+		if ( ! self::$token_request || 0 === strpos( strtolower( (string) $option ), 'wpxmcp_' ) ) {
+			return $value;
+		}
+		if ( wpxmcp_is_protected_option( $option ) && $value !== $old_value ) {
+			// Compare as WordPress will: a form posts "1" where the option holds 1.
+			if ( is_scalar( $value ) && is_scalar( $old_value ) && (string) $value === (string) $old_value ) {
+				return $value;
+			}
+			wpxmcp_audit( 'admin_token.protected_option_refused', array( 'option' => $option ) );
+			return $old_value;
+		}
+		return $value;
+	}
+
+	/**
 	 * The wp-admin session token in use for this authenticated request.
 	 *
 	 * @var string
@@ -1525,9 +1611,16 @@ class WPXMCP_Admin {
 			$args = array();
 			wp_parse_str( $query, $args );
 			foreach ( array_keys( $args ) as $arg ) {
-				if ( preg_match( '/nonce$/i', (string) $arg ) ) {
+				if ( preg_match( '/nonce$|^security$/i', (string) $arg ) ) {
 					return new WP_Error( 'wpxmcp_action_link', 'GET tokens cannot carry a nonce: that URL performs an action instead of showing a screen.', array( 'status' => 400 ) );
 				}
+			}
+		}
+		if ( 'POST' === $method ) {
+			$reason = self::forbidden_post_reason( $path, $query );
+			if ( null !== $reason ) {
+				wpxmcp_audit( 'admin_token.refused', array( 'path' => $path, 'reason' => $reason ) );
+				return new WP_Error( 'wpxmcp_forbidden_screen', sprintf( 'Admin tokens cannot submit %s: that screen is for %s. Use the dedicated tool, or do it in wp-admin.', $path, $reason ), array( 'status' => 403 ) );
 			}
 		}
 		// Network admin reaches every site; not driven through this generic path.
@@ -1619,6 +1712,17 @@ class WPXMCP_Admin {
 		$request_method = isset( $_SERVER['REQUEST_METHOD'] ) ? strtoupper( (string) $_SERVER['REQUEST_METHOD'] ) : 'GET'; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
 		$request_query  = (string) wp_parse_url( $request_uri, PHP_URL_QUERY );
 
+		// Tokens are for wp-admin screens. "index.php" and "wp-login.php" exist at
+		// the site root too, and a token must never authenticate those.
+		if ( false === strpos( (string) wp_parse_url( $request_uri, PHP_URL_PATH ), '/wp-admin/' ) ) {
+			return;
+		}
+		// Checked again here, not only at issue: the rule must hold even if a
+		// token was minted before this version was installed.
+		if ( 'POST' === $request_method && ! is_wp_error( $request_path ) && null !== self::forbidden_post_reason( $request_path, $request_query ) ) {
+			return;
+		}
+
 		if ( is_wp_error( $request_path )
 			|| $request_path !== $req['path']
 			|| $request_method !== $req['method']
@@ -1654,6 +1758,8 @@ class WPXMCP_Admin {
 	 */
 	private function authenticate_as( $user_id, $flow ) {
 		$this->acting_user   = $user_id;
+		self::$token_request = true;
+		add_filter( 'pre_update_option', array( __CLASS__, 'guard_protected_option' ), PHP_INT_MAX, 3 );
 		$expiration          = time() + self::TOKEN_TTL;
 		$this->session_token = 'wpxmcp' . substr( hash_hmac( 'sha256', $user_id . '|' . $flow, wp_salt( 'auth' ) ), 0, 26 );
 

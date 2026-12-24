@@ -148,7 +148,8 @@ await expectOk("reorder_menu_items", { items: [{ id: MI, menu_order: 2 }, { id: 
 await expectOk("update_menu", { id: MENU, name: "Audit Menu 2" });
 await expectRefused("add_menu_item", { menu_id: MENU, title: "Bad", type: "custom" }, /needs a `url`/, "add_menu_item(no url)");
 await expectRefused("add_menu_item", { menu_id: MENU, title: "Bad", type: "post_type" }, /object_id/, "add_menu_item(no object_id)");
-await expectOk("delete_menu_item", { id: MI });
+await expectOk("delete_menu_item", { id: MI }, (d) => d.requires_confirmation ? null : "deleted a menu item without confirmation");
+await expectOk("delete_menu_item", { id: MI, confirm: true });
 await expectRefused("delete_menu", { id: MENU }, /confirm/, "delete_menu(no confirm)");
 await expectOk("delete_menu", { id: MENU, confirm: true });
 
@@ -204,7 +205,12 @@ await expectRefused("execute_sql_query", { query: "SELECT 1; DELETE FROM wp_post
 await expectRefused("execute_sql_query", { query: "UPDATE wp_posts SET post_title='x' WHERE ID=999999", allow_mutation: true },
   /confirm_token/, "sql(mutation preview)");
 
-await expectOk("discover_abilities", {}, (d) => d.count === 3 ? null : `expected 3 core abilities, got ${d.count}`);
+// Core registered three abilities in 6.9 and has added more since (six in 7.2),
+// so assert the floor and the one the next checks depend on, not an exact count.
+await expectOk("discover_abilities", {}, (d) => {
+  if (!(d.count >= 3)) return `expected at least 3 core abilities, got ${d.count}`;
+  return JSON.stringify(d).includes("core/get-site-info") ? null : "core/get-site-info is not listed";
+});
 await expectOk("get_ability_info", { name: "core/get-site-info" }, (d) => d.input_schema ? null : "no input schema");
 await expectOk("run_ability", { name: "core/get-site-info" }, (d) => d.method === "GET" ? null : `wrong method ${d.method}`);
 await expectOk("run_ability", { name: "core/get-user-info" });

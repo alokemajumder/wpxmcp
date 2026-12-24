@@ -455,10 +455,26 @@ class WPXMCP_Themes {
 			return new WP_Error( 'wpxmcp_mkdir_failed', sprintf( 'Could not create the directory "%s". Check filesystem permissions on wp-content/themes.', $dir ), array( 'status' => 500 ) );
 		}
 
-		$written = file_put_contents( $path, $content ); // phpcs:ignore WordPress.WP.AlternativeFunctions
+		// Written beside the target and renamed over it, so a request arriving
+		// mid-write never includes half a PHP file.
+		$temp    = $path . '.wpxmcp-' . wp_generate_password( 8, false, false ) . '.tmp';
+		$written = file_put_contents( $temp, $content, LOCK_EX ); // phpcs:ignore WordPress.WP.AlternativeFunctions
+		if ( false !== $written ) {
+			if ( file_exists( $path ) ) {
+				@chmod( $temp, fileperms( $path ) & 0777 ); // phpcs:ignore
+			}
+			if ( ! @rename( $temp, $path ) ) { // phpcs:ignore
+				wp_delete_file( $temp );
+				$written = false;
+			}
+		}
 		if ( false === $written ) {
+			if ( file_exists( $temp ) ) {
+				wp_delete_file( $temp );
+			}
 			return new WP_Error( 'wpxmcp_write_failed', sprintf( 'Could not write "%s". The theme directory is probably not writable by the web server.', $relative ), array( 'status' => 500 ) );
 		}
+		self::invalidate_opcache( $path );
 
 		wpxmcp_audit( 'theme write', array( 'theme' => $theme, 'path' => $relative, 'bytes' => $written ) );
 
@@ -831,7 +847,7 @@ class WPXMCP_Themes {
 
 		$token   = wp_generate_password( 32, false, false );
 		$tokens  = get_option( 'wpxmcp_preview_tokens', array() );
-		$expires = time() + ( 6 * HOUR_IN_SECONDS );
+		$expires = time() + HOUR_IN_SECONDS;
 
 		// Drop expired tokens so the option cannot grow without bound.
 		foreach ( (array) $tokens as $key => $data ) {
@@ -840,7 +856,9 @@ class WPXMCP_Themes {
 			}
 		}
 
-		$tokens[ $token ] = array( 'theme' => $theme, 'expires' => $expires );
+		// Stored as a keyed hash, like every other token here: reading the option
+		// (a backup, a SQL dump, another plugin) must not yield a working preview link.
+		$tokens[ self::preview_token_hash( $token ) ] = array( 'theme' => $theme, 'expires' => $expires );
 		update_option( 'wpxmcp_preview_tokens', $tokens, false );
 
 		$url = add_query_arg( 'wpxmcp_preview', $token, home_url( $path ) );
@@ -874,6 +892,10 @@ class WPXMCP_Themes {
 
 		// phpcs:ignore WordPress.Security.NonceVerification.Recommended
 		$token  = sanitize_text_field( wp_unslash( $_GET['wpxmcp_preview'] ) );
+		if ( ! preg_match( '/^[A-Za-z0-9]{32}$/', $token ) ) {
+			return null;
+		}
+		$token  = self::preview_token_hash( $token );
 		$tokens = get_option( 'wpxmcp_preview_tokens', array() );
 
 		if ( ! is_array( $tokens ) || ! isset( $tokens[ $token ]['theme'], $tokens[ $token ]['expires'] ) ) {
@@ -886,8 +908,28 @@ class WPXMCP_Themes {
 			return null;
 		}
 
+		// A draft is private to whoever holds the link: keep it out of page
+		// caches and shared proxies, which would otherwise serve it to everyone.
+		if ( ! defined( 'DONOTCACHEPAGE' ) ) {
+			define( 'DONOTCACHEPAGE', true );
+		}
+		if ( ! headers_sent() ) {
+			nocache_headers();
+			header( 'X-Robots-Tag: noindex, nofollow', true );
+		}
+
 		$theme = $tokens[ $token ]['theme'];
 		return $theme;
+	}
+
+	/**
+	 * Keyed hash under which a preview token is stored.
+	 *
+	 * @param string $token Token.
+	 * @return string
+	 */
+	private static function preview_token_hash( $token ) {
+		return substr( hash_hmac( 'sha256', (string) $token, wp_salt( 'nonce' ) ), 0, 40 );
 	}
 
 	/**
@@ -976,6 +1018,36 @@ class WPXMCP_Themes {
 			);
 		}
 
+		// A draft cloned from the live theme is the next version of that theme,
+		// not a different one. Switching the site to the draft's own directory
+		// name would orphan everything WordPress keys to the stylesheet — Site
+		// Editor templates, template parts and global styles, theme mods, the
+		// theme's update channel. So it is moved into the live theme's place.
+		$meta = get_option( 'wpxmcp_drafts', array() );
+		if ( is_array( $meta ) && isset( $meta[ $theme ]['from'] ) && $meta[ $theme ]['from'] === $previous ) {
+			$swapped = $this->publish_in_place( $theme, $previous );
+			if ( is_wp_error( $swapped ) ) {
+				$this->delete_tree( trailingslashit( get_theme_root() ) . $backup );
+				return $swapped;
+			}
+			unset( $meta[ $theme ] );
+			update_option( 'wpxmcp_drafts', $meta, false );
+			$pruned = $this->prune_backups( $previous );
+
+			wpxmcp_audit( 'theme publish', array( 'theme' => $theme, 'previous' => $previous, 'backup' => $backup, 'mode' => 'in_place' ) );
+
+			return array(
+				'published'      => true,
+				'mode'           => 'in_place',
+				'active_theme'   => get_stylesheet(),
+				'previous'       => $previous,
+				'backup'         => $backup,
+				'backups_pruned' => $pruned,
+				'note'           => sprintf( 'The draft replaced the files of "%s" in place, so Site Editor customisations, theme mods and menu locations are unchanged.', $previous ),
+				'rollback_hint'  => sprintf( 'To undo this, activate the backup "%s".', $backup ),
+			);
+		}
+
 		// Theme mods are stored per stylesheet, so the draft would go live with no
 		// logo, colours or menu locations. Carry the live theme's mods over when
 		// the draft has none of its own.
@@ -987,16 +1059,139 @@ class WPXMCP_Themes {
 		}
 
 		switch_theme( $theme );
+		$pruned = $this->prune_backups( $previous );
 
-		wpxmcp_audit( 'theme publish', array( 'theme' => $theme, 'previous' => $previous, 'backup' => $backup ) );
+		wpxmcp_audit( 'theme publish', array( 'theme' => $theme, 'previous' => $previous, 'backup' => $backup, 'mode' => 'switch' ) );
 
 		return array(
-			'published'     => true,
-			'active_theme'  => get_stylesheet(),
-			'previous'      => $previous,
-			'backup'        => $backup,
-			'rollback_hint' => sprintf( 'To undo this, activate "%s" (or the backup "%s").', $previous, $backup ),
+			'published'      => true,
+			'mode'           => 'switch',
+			'active_theme'   => get_stylesheet(),
+			'previous'       => $previous,
+			'backup'         => $backup,
+			'backups_pruned' => $pruned,
+			'note'           => 'This draft is a different theme from the one that was live, so the site switched themes: Site Editor templates and global styles saved for the previous theme stay with it.',
+			'rollback_hint'  => sprintf( 'To undo this, activate "%s" (or the backup "%s").', $previous, $backup ),
 		);
+	}
+
+	/**
+	 * Move a draft into the live theme's directory.
+	 *
+	 * The caller has already copied the live theme to a backup. Two renames on
+	 * the same filesystem; if the second fails the first is undone, so the live
+	 * theme is either the old one or the new one, never missing.
+	 *
+	 * @param string $draft Draft directory name.
+	 * @param string $live  Live stylesheet.
+	 * @return true|WP_Error
+	 */
+	private function publish_in_place( $draft, $live ) {
+		$root      = trailingslashit( get_theme_root() );
+		$draft_dir = $root . $draft;
+		$live_dir  = $root . $live;
+		$aside     = $root . self::BACKUP_PREFIX . $live . '-swap-' . wp_generate_password( 6, false, false );
+
+		// The draft was given a "(draft)" name so wp-admin did not list two
+		// identical themes. Going live, it takes the real name back.
+		$style = $draft_dir . '/style.css';
+		if ( is_file( $style ) ) {
+			$css  = (string) file_get_contents( $style ); // phpcs:ignore WordPress.WP.AlternativeFunctions
+			$name = wp_get_theme( $live )->get( 'Name' );
+			if ( $name && preg_match( '/^\s*Theme Name:.*\(draft\)\s*$/mi', $css ) ) {
+				$css = preg_replace_callback(
+					'/^(\s*Theme Name:).*$/mi',
+					static function ( $m ) use ( $name ) {
+						return $m[1] . ' ' . str_replace( '*/', '', $name );
+					},
+					$css,
+					1
+				);
+				file_put_contents( $style, $css ); // phpcs:ignore WordPress.WP.AlternativeFunctions
+			}
+		}
+
+		if ( ! @rename( $live_dir, $aside ) ) { // phpcs:ignore
+			return new WP_Error( 'wpxmcp_publish_failed', 'Refusing to publish: the live theme directory could not be moved aside. wp-content/themes is probably not writable by the web server. Nothing was changed.', array( 'status' => 500 ) );
+		}
+		if ( ! @rename( $draft_dir, $live_dir ) ) { // phpcs:ignore
+			@rename( $aside, $live_dir ); // phpcs:ignore
+			return new WP_Error( 'wpxmcp_publish_failed', 'The draft could not be moved into place, so the live theme was put back. Nothing was changed.', array( 'status' => 500 ) );
+		}
+		$this->delete_tree( $aside );
+
+		self::invalidate_opcache( $live_dir );
+		wp_clean_themes_cache();
+		if ( function_exists( 'wp_clean_theme_json_cache' ) ) {
+			wp_clean_theme_json_cache();
+		}
+		$published = wp_get_theme( $live );
+		if ( method_exists( $published, 'delete_pattern_cache' ) ) {
+			$published->delete_pattern_cache();
+		}
+		return true;
+	}
+
+	/**
+	 * Keep only the newest backups of a theme; every publish makes a full copy.
+	 *
+	 * @param string $stylesheet Theme the backups are of.
+	 * @return int Backups removed.
+	 */
+	private function prune_backups( $stylesheet ) {
+		/**
+		 * How many backups of each theme to keep.
+		 *
+		 * @param int    $keep       Default 3.
+		 * @param string $stylesheet Theme.
+		 */
+		$keep = max( 1, (int) apply_filters( 'wpxmcp_theme_backups_kept', 3, $stylesheet ) );
+		$dirs = glob( trailingslashit( get_theme_root() ) . self::BACKUP_PREFIX . $stylesheet . '-*', GLOB_ONLYDIR );
+		if ( ! is_array( $dirs ) ) {
+			return 0;
+		}
+		// Only this theme's own timestamped copies: "…-20261225-101500".
+		$dirs = array_values( array_filter( $dirs, static function ( $dir ) use ( $stylesheet ) {
+			return (bool) preg_match( '/^' . preg_quote( self::BACKUP_PREFIX . $stylesheet, '/' ) . '-\d{8}-\d{6}$/', basename( $dir ) );
+		} ) );
+		rsort( $dirs );
+
+		$active  = array( get_stylesheet(), get_template() );
+		$removed = 0;
+		foreach ( array_slice( $dirs, $keep ) as $dir ) {
+			if ( in_array( basename( $dir ), $active, true ) ) {
+				continue;
+			}
+			$this->delete_tree( $dir );
+			$removed++;
+		}
+		return $removed;
+	}
+
+	/**
+	 * Drop cached bytecode for a file or a theme directory. With
+	 * opcache.validate_timestamps off, PHP would otherwise keep running the old code.
+	 *
+	 * @param string $path File or directory.
+	 */
+	private static function invalidate_opcache( $path ) {
+		if ( ! function_exists( 'wp_opcache_invalidate' ) && file_exists( ABSPATH . 'wp-admin/includes/file.php' ) ) {
+			require_once ABSPATH . 'wp-admin/includes/file.php';
+		}
+		if ( is_dir( $path ) ) {
+			if ( function_exists( 'opcache_invalidate' ) ) {
+				$files = new RecursiveIteratorIterator( new RecursiveDirectoryIterator( $path, FilesystemIterator::SKIP_DOTS ) );
+				foreach ( $files as $file ) {
+					if ( 'php' === strtolower( $file->getExtension() ) && function_exists( 'wp_opcache_invalidate' ) ) {
+						wp_opcache_invalidate( $file->getPathname(), true );
+					}
+				}
+			}
+			return;
+		}
+		if ( function_exists( 'wp_opcache_invalidate' ) && 'php' === strtolower( pathinfo( $path, PATHINFO_EXTENSION ) ) ) {
+			wp_opcache_invalidate( $path, true );
+		}
 	}
 
 	/**

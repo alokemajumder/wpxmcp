@@ -44,6 +44,8 @@ WordPress records `last_used` and `last_ip` per Application Password, so you can
 
 ---
 
+> **WordPress 7.2 emails the account owner** whenever an Application Password is created. Expect that message when you set wpxmcp up — and treat one you did not expect as a reason to open **Users → Profile** and revoke.
+
 ## Choosing the right user and role
 
 Give wpxmcp the **least-privileged role that does the job**. WordPress enforces capabilities itself, so a lower role is a real, server-side boundary — not a convention wpxmcp is trusted to respect.
@@ -86,6 +88,8 @@ Never do that on a site reachable from the internet.
 There is also `wp_is_application_passwords_available_for_user` for per-user control — useful if you want to permit Application Passwords for one service account and no one else.
 
 ---
+
+wpxmcp enforces the same rule from its side: a site configured with `http://` and credentials is refused unless the host is local or private, or the site sets `allowInsecureHttp: true`.
 
 ## The single most common failure: a stripped Authorization header
 

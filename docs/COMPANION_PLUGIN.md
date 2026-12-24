@@ -4,7 +4,7 @@ Core WordPress REST cannot reach some things at all — there is no endpoint for
 
 **It is optional.** Posts, pages, media, taxonomies, users, comments, plugins, menus, widgets, block templates, global styles, SEO metadata, link checks and the fleet report all work without it. The [tool reference](TOOLS.md) marks the tools that need it (🔌) and the ones that return more when it is present (➕).
 
-**Keep it in step with the server.** Tools added in 2.0.0 call routes a 1.0.0 plugin does not have; when they meet an older plugin they say it needs updating rather than failing obscurely.
+**Keep it in step with the server.** Tools added in 2.0.0 call routes a 1.0.0 plugin does not have; when they meet an older plugin they say it needs updating rather than failing obscurely. 2.1.0 tightens the plugin's own guards, so update it with the server. Requires WordPress 6.0 and PHP 7.4; tested up to WordPress 7.2 and PHP 8.6.
 
 ---
 
@@ -111,7 +111,7 @@ Three query parameters are read on ordinary (non-REST) requests. Each does nothi
 
 | Parameter | Issued by | Effect |
 | --- | --- | --- |
-| `wpxmcp_preview` | `/themes/preview-url` | Renders that request with a draft theme. Valid for 6 hours, and reusable until then. |
+| `wpxmcp_preview` | `/themes/preview-url` | Renders that request with a draft theme. Valid for one hour, reusable until then, and stored only as a keyed hash. |
 | `wpxmcp_profile` | `/profile/token` | Profiles that one request. |
 | `wpxmcp_admin` | `/admin/token` | Authenticates that one wp-admin request as the issuing administrator. |
 
@@ -120,6 +120,8 @@ Three query parameters are read on ordinary (non-REST) requests. Each does nothi
 ## Security
 
 ### Who can call it
+
+- **Code needs `edit_plugins`.** Creating a snippet or changing its code requires the capability WordPress uses for its own plugin editor, so `DISALLOW_FILE_EDIT` turns it off. Activation happens only in wp-admin, by a person.
 
 - **Administrators only.** Every route requires an authenticated user with `manage_options`; an unauthenticated request gets `401` and a non-administrator `403`.
 - **Network super admins on multisite.** A site administrator holds `manage_options` too, but SQL, plugin installs and theme files reach every site on the network, so on multisite every route requires `is_super_admin()`.
@@ -184,11 +186,11 @@ REST routes are registered only on REST requests, like any plugin's.
 
 `create_draft_theme` copies the theme to `wp-content/themes/wpxmcp-draft-<theme>-<timestamp>/`. Edits go there; the live site is untouched. Symlinks are never followed, `node_modules` and `.git` are skipped, and a theme with more than 5,000 files is refused rather than copied partially.
 
-`get_preview_url` issues a 6-hour token. Requests carrying it render the draft through the `stylesheet` and `template` filters; everyone else sees the live theme.
+`get_preview_url` issues a one-hour token. Requests carrying it render the draft through the `stylesheet` and `template` filters; everyone else sees the live theme.
 
-`publish_draft_theme` accepts only a wpxmcp draft, and refuses one whose `style.css` header is broken or whose parent theme is missing. It copies the current theme to `wpxmcp-backup-<theme>-<timestamp>/` **before** switching, and refuses to publish at all if that backup fails. If the draft has no theme mods of its own, the live theme's (logo, colours, menu locations) are carried over. Rolling back is one `activate_theme` call.
+`publish_draft_theme` accepts only a wpxmcp draft, and refuses one whose `style.css` header is broken or whose parent theme is missing. It copies the current theme to `wpxmcp-backup-<theme>-<timestamp>/` **before** changing anything, and refuses to publish at all if that backup fails. The three newest backups are kept.
 
-Site Editor customisations (user global styles, edited templates) belong to the active theme and do not follow the switch; `publish_draft_theme` lists them in its preview so they can be baked into the draft first.
+**A draft cloned from the active theme is published in place** (`mode: "in_place"`): the draft's files become the live theme's directory, under the live theme's own name. Because the stylesheet does not change, menus, widgets, theme mods and Site Editor customisations (user global styles, edited templates) all stay attached. A draft of a *different* theme, or a scaffolded one, is published by switching to it (`mode: "switch"`); customisations belonging to the old theme do not follow, and the preview lists them first.
 
 ---
 
@@ -206,4 +208,8 @@ Values are stored as **standard post meta and options**. Deactivating the plugin
 
 ## Uninstalling
 
-Deactivate and delete as usual. Your content is untouched. Left behind are a few options — `wpxmcp_version`, `wpxmcp_audit_log`, `wpxmcp_field_groups`, `wpxmcp_snippets`, `wpxmcp_drafts`, `wpxmcp_preview_tokens`, `wpxmcp_last_fatal` and any `wpxmcp_settings_backup_*` — short-lived `wpxmcp_*` transients that expire on their own, and any draft or backup theme directories, which you can remove manually.
+**Deactivating** keeps everything and clears only live preview tokens and transients.
+
+**Deleting** the plugin from wp-admin runs `uninstall.php`, which removes its options (`wpxmcp_*`, including the audit log, snippets, field-group definitions and settings backups), its transients, the dismissed-notice user meta, and any `wpxmcp-draft-*` and `wpxmcp-backup-*` theme directories that are not the active theme — on every site of a multisite network. Your content, and the post meta and options your editable fields stored, are untouched.
+
+To keep the plugin's data through a delete and reinstall, add `define( 'WPXMCP_KEEP_DATA', true );` to `wp-config.php` first.

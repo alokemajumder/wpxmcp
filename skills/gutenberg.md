@@ -37,7 +37,7 @@ Writing new block markup for `create_content` / `update_content` / `update_templ
 
 Say which post (title, id, status) changed and that it is still a draft unless asked to publish. Mention any block you could not express validly (for example a plugin block with unknown attributes) instead of improvising it.
 
-## Reference: core block shapes (WordPress 6.x–7.1)
+## Reference: core block shapes (WordPress 6.x–7.2)
 
 ```html
 <!-- wp:paragraph --><p>Body text.</p><!-- /wp:paragraph -->

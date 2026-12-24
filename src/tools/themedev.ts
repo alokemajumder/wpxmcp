@@ -100,7 +100,7 @@ async function fetchSitePage(client: WordPressClient, url: string, previewToken?
   try {
     for (;;) {
       res = await fetch(current, {
-        headers: { "User-Agent": "wpxmcp/2.0 (accessibility check)", Accept: "text/html", ...(client.site.headers ?? {}) },
+        headers: { "User-Agent": "wpxmcp/2.1 (accessibility check)", Accept: "text/html", ...(client.site.headers ?? {}) },
         redirect: "manual",
         signal: AbortSignal.timeout(timeoutMs),
       });
