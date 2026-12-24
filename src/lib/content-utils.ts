@@ -174,9 +174,16 @@ export async function resolveUrl(client: WordPressClient, rawUrl: string): Promi
     candidatesTried.push(`search?search=${slug}`);
     const search = await client.get<any[]>("/wp/v2/search", { search: slug, per_page: 20, _embed: false });
     const target = normalizeUrlForCompare(url.toString());
-    const match =
-      search.data.find((r: any) => normalizeUrlForCompare(r.url) === target) ??
-      search.data.find((r: any) => normalizeUrlForCompare(r.url).endsWith(`/${slug}/`));
+    // An exact path match is authoritative. The looser "ends in /slug/" fallback is
+    // used only when it is unambiguous: two pages can share a slug under different
+    // parents (/products/contact/ and /support/contact/), and picking either would
+    // edit the wrong one.
+    const exact = search.data.find((r: any) => normalizeUrlForCompare(r.url) === target);
+    const suffix = search.data.filter((r: any) => normalizeUrlForCompare(r.url).endsWith(`/${slug.toLowerCase()}/`));
+    const match = exact ?? (suffix.length === 1 ? suffix[0] : undefined);
+    if (suffix.length > 1 && !exact) {
+      notes.push(`Several items end in "/${slug}/"; none matches the exact path, so the URL is ambiguous and was not resolved. Pass ?p=<id> or the exact permalink.`);
+    }
     if (match) {
       const subtype = match.subtype ?? match.type;
       const hit = await tryFetchById(client, types, subtype, match.id);
@@ -192,9 +199,23 @@ export async function resolveUrl(client: WordPressClient, rawUrl: string): Promi
     const type = types[typeName];
     if (!type?.rest_base) continue;
     candidatesTried.push(`${typeName}?slug=${slug}`);
+    // A slug is unique only within a flat post type. Hierarchical types (pages, and
+    // CPTs with hierarchical => true) can hold several items with the same slug under
+    // different parents, so when more than one comes back, take the one whose own
+    // permalink matches the requested path and never guess between them.
+    const pickBySlug = (items: any[] | undefined): any | undefined => {
+      if (!items || items.length === 0) return undefined;
+      if (items.length === 1) return items[0];
+      const want = normalizeUrlForCompare(url.toString());
+      const exact = items.find((it) => it?.link && normalizeUrlForCompare(it.link) === want);
+      if (!exact) {
+        notes.push(`"${slug}" matched ${items.length} ${typeName} items under different paths; none matches the exact URL, so it was not resolved. Pass ?p=<id> or the exact permalink.`);
+      }
+      return exact;
+    };
     try {
       const res = await client.get<any[]>(typeRoute(type), { slug, per_page: 5, status: "any", context: "edit" });
-      const item = res.data?.[0];
+      const item = pickBySlug(res.data);
       if (item) {
         return { found: true, id: item.id, type: typeName, restBase: type.rest_base, item, strategy: `slug lookup in "${typeName}"`, candidatesTried, notes };
       }
@@ -202,7 +223,7 @@ export async function resolveUrl(client: WordPressClient, rawUrl: string): Promi
       // status=any needs auth; retry anonymously before giving up on this type.
       try {
         const res = await client.get<any[]>(typeRoute(type), { slug, per_page: 5 });
-        const item = res.data?.[0];
+        const item = pickBySlug(res.data);
         if (item) {
           return { found: true, id: item.id, type: typeName, restBase: type.rest_base, item, strategy: `slug lookup in "${typeName}" (public context)`, candidatesTried, notes };
         }

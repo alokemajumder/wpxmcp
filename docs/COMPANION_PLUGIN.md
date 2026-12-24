@@ -20,7 +20,7 @@ Or from the command line:
 cd wp-plugin && zip -r wpxmcp-helper.zip wpxmcp-helper
 ```
 
-To update, deactivate and delete the old copy, then upload the new zip. Settings, snippets, field groups and the audit log are stored in options and survive.
+To update, upload the new zip from **Plugins → Add New → Upload Plugin**; WordPress detects the existing copy and offers **Replace current with uploaded**. Do **not** delete the old copy first — deleting the plugin runs `uninstall.php`, which erases its snippets, field-group definitions, settings backups, the audit log and any theme drafts/backups (see [Uninstalling](#uninstalling)). Replacing in place keeps all of it. (Or `define( 'WPXMCP_KEEP_DATA', true );` in `wp-config.php` before any delete.)
 
 Requires WordPress 6.0+ and PHP 7.4+.
 

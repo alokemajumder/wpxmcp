@@ -11,6 +11,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - An **MCP Bundle** (`wpxmcp-<version>.mcpb`) built by `npm run mcpb:build` and attached to each release, installable in desktop clients without cloning or building.
 - `server.json` and a `Publish to MCP Registry` workflow: on each release the bundle is built, attached, and the server is published to the official MCP Registry as `io.github.alokemajumder/wpxmcp` using GitHub OIDC (no stored token).
 
+### Fixed
+
+- `find_content_by_url` (and `get_content_summary`) no longer resolve an ambiguous URL to the wrong item: when several pages share a slug under different parents, or several search results end in the same slug, only an exact permalink match is accepted — otherwise the URL is reported unresolved rather than guessed. A write (`update: true`) can no longer land on the wrong page.
+- `get_theme_mods`, `set_theme_mod` and `set_content_meta` are now marked as requiring the companion plugin (they always did); `docs/TOOLS.md` counts corrected to 110 stock / 40 companion.
+
+### Documentation
+
+- Corrected overstated safety claims in `README.md`, `SECURITY.md` and `mcpb/manifest.json`: confirm tokens gate bulk edits, SQL, search-replace, plugin-settings writes and admin-form submissions (not "every destructive path"); permanent deletes need an explicit `confirm`; off-site/private-network fetch refusals and confirm tokens are server-side, while the plugin re-enforces the SQL, protected-option and path guards.
+- `COMPANION_PLUGIN.md`: update by replacing the plugin in place, not by deleting first (deleting runs `uninstall.php` and erases snippets, field groups, the audit log and theme drafts).
+- Noted that the server is MIT while the companion plugin is GPL-2.0-or-later; that `save_skill` is local-server only; and that `fleet_report` update/PHP/Site-Health fields and Yoast / The SEO Framework writes need the companion plugin.
+
 ## [2.1.1] — 2026-12-25
 
 The findings 2.1.0 documented rather than fixed.

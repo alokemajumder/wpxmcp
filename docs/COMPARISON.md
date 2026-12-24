@@ -52,9 +52,9 @@ wpxmcp works against **any WordPress 6.0+ site today**, manages many sites throu
 
 ## Is it a remote MCP server, or a plugin?
 
-**It is a remote MCP server.** wpxmcp runs on Cloudflare Workers (or locally over stdio) and talks to WordPress over its public REST API. Your sites need nothing installed for **113 of the 150 tools**.
+**It is a remote MCP server.** wpxmcp runs on Cloudflare Workers (or locally over stdio) and talks to WordPress over its public REST API. Your sites need nothing installed for **110 of the 150 tools**.
 
-The remaining 37 exist because **WordPress itself provides no API for them** — not because of a design shortcut here. That claim is worth checking rather than taking on trust, so here is the evidence:
+The remaining 40 exist because **WordPress itself provides no API for them** — not because of a design shortcut here. That claim is worth checking rather than taking on trust, so here is the evidence:
 
 | Capability | What core WordPress offers | Verified against |
 | --- | --- | --- |
@@ -84,13 +84,13 @@ The one place they meet is the Abilities API, which wpxmcp calls directly at `wp
 
 Install it only if you want what is in that table. Nothing degrades if you do not, and every tool that needs it says so by name and tells you how to install it — rather than failing with a confusing 404.
 
-**Works against a stock WordPress install, nothing added (113 tools):**
+**Works against a stock WordPress install, nothing added (110 tools):**
 posts · pages · every custom post type · categories · tags · custom taxonomies · media and uploads · users · comments · plugin install/activate/delete · theme listing and WordPress.org theme search · menus and menu items · widgets and sidebars · block templates · global styles and style variations · Site Editor diffs and template resets · theme.json validation · accessibility checks · reusable blocks and patterns · site settings · revisions · rendered page HTML · search · SEO metadata · site-wide SEO checks · link checks and internal-link reports · content inventory and calendar · fleet report · the outside-in half of the security audit · the raw `rest_api` escape hatch · the Abilities API client
 
-**Needs the [companion plugin](../wp-plugin/wpxmcp-helper) (37 tools):**
+**Needs the [companion plugin](../wp-plugin/wpxmcp-helper) (40 tools):**
 WP-CLI · SQL · theme files and the draft/preview/publish workflow · theme activation and installation · options · Site Health and database size · code snippets · editable fields · the PHP error log · cache purges · backup status · request profiling and template resolution · registry, options and database introspection · options cleanup · inspecting installed plugins, their settings and their wp-admin screens
 
-Eleven further tools (marked ➕ in the [tool reference](TOOLS.md)) work either way and return more when the plugin is present — `site_info`, `get_content_meta`, `security_audit` and `seo_site_check` among them — saying which parts they could not see.
+Eight further tools (marked ➕ in the [tool reference](TOOLS.md)) work either way and return more when the plugin is present — `site_info`, `get_content_meta`, `security_audit` and `seo_site_check` among them — saying which parts they could not see.
 
 ## Which to run
 

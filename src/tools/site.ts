@@ -511,6 +511,7 @@ export function siteConfigTools(ctx: ToolContext) {
       title: "Write custom fields",
       description:
         "Write custom fields (post meta) on a content item, including keys not registered with show_in_rest — which core REST refuses to write. Needs the companion plugin. Values are stored as standard post meta, so they survive if this tooling is removed.",
+      companion: "required",
       schema: {
         site_id: siteIdSchema,
         id: z.number().int().describe("Content ID."),
