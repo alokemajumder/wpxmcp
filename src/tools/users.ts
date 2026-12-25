@@ -99,10 +99,19 @@ export function userTools(ctx: ToolContext) {
         url: z.string().optional().describe("Website URL."),
         description: z.string().optional().describe("Author bio."),
         meta: z.record(z.string(), z.any()).optional().describe("Custom fields as key/value pairs, for keys registered with show_in_rest."),
+        confirm: z.boolean().optional().default(false).describe("Required only when roles includes \"administrator\" — creating an admin grants full control of the site."),
       },
-      handler: async ({ site_id, ...fields }) => {
+      handler: async ({ site_id, confirm, ...fields }) => {
         const client = site(site_id);
         client.assertWritable("create_user");
+        // Creating an administrator is privilege-grade: the raw rest_api path to
+        // /wp/v2/users requires a confirmation, so the dedicated tool must not be a
+        // softer way to the same thing. A plain user needs no extra step.
+        if (fields.roles?.includes("administrator") && !confirm) {
+          audit({ site: client.site.id, tool: "create_user", action: "create", target: fields.username, outcome: "refused", detail: "administrator, confirm not set" });
+          return ok({ created: false, requires_confirmation: true, username: fields.username, roles: fields.roles },
+            "This would create an administrator with full control of the site (plugins, themes, every user). Nothing was done — re-run with confirm: true if that is intended.");
+        }
         const body: Record<string, unknown> = {};
         for (const [k, v] of Object.entries(fields)) if (v !== undefined) body[k] = v;
         const res = await client.post<any>("/wp/v2/users", body);
@@ -131,10 +140,19 @@ export function userTools(ctx: ToolContext) {
         description: z.string().optional().describe("Longer descriptive text."),
         locale: z.string().optional().describe("User interface locale, e.g. \"en_GB\"."),
         meta: z.record(z.string(), z.any()).optional().describe("Custom fields as key/value pairs, for keys registered with show_in_rest."),
+        confirm: z.boolean().optional().default(false).describe("Required only when roles includes \"administrator\" — promoting a user to admin grants full control of the site."),
       },
-      handler: async ({ site_id, id, ...fields }) => {
+      handler: async ({ site_id, id, confirm, ...fields }) => {
         const client = site(site_id);
         client.assertWritable("update_user");
+        // Promoting someone to administrator is privilege-grade; gate it the same
+        // way the raw rest_api path to /wp/v2/users is gated. Other updates
+        // (profile, email, even a password reset) proceed without the extra step.
+        if (fields.roles?.includes("administrator") && !confirm) {
+          audit({ site: client.site.id, tool: "update_user", action: "update", target: id, outcome: "refused", detail: "promote to administrator, confirm not set" });
+          return ok({ updated: false, requires_confirmation: true, id, roles: fields.roles },
+            "This would give the user the administrator role and full control of the site. Nothing was done — re-run with confirm: true if that is intended.");
+        }
         const body: Record<string, unknown> = {};
         for (const [k, v] of Object.entries(fields)) if (v !== undefined) body[k] = v;
         if (Object.keys(body).length === 0) throw new Error("No fields to update were supplied.");

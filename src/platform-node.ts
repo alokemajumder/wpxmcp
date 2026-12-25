@@ -56,7 +56,8 @@ export function assertUploadable(resolved: string) {
   }
 
   const ext = path.extname(resolved).toLowerCase();
-  if (!ext || LOCAL_UPLOAD_BLOCKED_EXT.has(ext) || guessMimeType(resolved, "") === "") {
+  const mime = guessMimeType(resolved, "");
+  if (!ext || LOCAL_UPLOAD_BLOCKED_EXT.has(ext) || mime === "") {
     refuse(`"${ext || "no extension"}" is not an image, audio, video, font or document type.`);
   }
 
@@ -65,8 +66,21 @@ export function assertUploadable(resolved: string) {
     .map((r) => r.trim())
     .filter(Boolean)
     .map((r) => realOrSelf(r === "~" || r.startsWith("~/") ? path.join(os.homedir(), r.slice(1)) : r));
-  if (roots.length && !roots.some((root) => isInside(root, resolved))) {
-    refuse("it is outside the directories listed in WPX_UPLOAD_ROOTS.");
+  if (roots.length) {
+    if (!roots.some((root) => isInside(root, resolved))) {
+      refuse("it is outside the directories listed in WPX_UPLOAD_ROOTS.");
+    }
+    return;
+  }
+
+  // With no WPX_UPLOAD_ROOTS set, images, audio, video and fonts may be uploaded
+  // from anywhere (the ordinary media case), but a document or archive (PDF, CSV,
+  // spreadsheet, zip…) is only uploaded from a directory the operator has listed.
+  // Otherwise a guessable path like ~/Documents/tax-return.pdf could be read and
+  // published by a prompt-injected model.
+  const isMedia = /^(image|audio|video|font)\//.test(mime) || ext === ".woff" || ext === ".woff2" || ext === ".ttf" || ext === ".otf" || ext === ".eot";
+  if (!isMedia) {
+    refuse(`a document or archive ("${ext}") is uploaded only from a directory you list in WPX_UPLOAD_ROOTS. Set that variable to allow this file; images, audio and video upload from anywhere.`);
   }
 }
 
@@ -79,6 +93,19 @@ function ensureHome(): string {
  * Local stdio runtime: a real filesystem for the audit log and saved skills,
  * and the ability to read files the user names by path.
  */
+/**
+ * The path of a skill file, asserted to sit directly inside `dir`. The library
+ * already validates the slug, so this is a second line against a name that would
+ * escape the skills directory (e.g. "../../x").
+ */
+function skillFileInside(dir: string, name: string): string {
+  const file = path.resolve(dir, `${name}.md`);
+  if (path.dirname(file) !== path.resolve(dir)) {
+    throw new Error(`Refusing a skill path outside the skills directory.`);
+  }
+  return file;
+}
+
 export function installNodePlatform(): Platform {
   const memory = createMemoryAudit();
   const auditFile = () => path.join(ensureHome(), "audit.log.jsonl");
@@ -202,13 +229,13 @@ export function installNodePlatform(): Platform {
       save(name: string, content: string) {
         const dir = savedSkillsDir();
         if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-        const file = path.join(dir, `${name}.md`);
+        const file = skillFileInside(dir, name);
         fs.writeFileSync(file, content, { mode: 0o600 });
         return file;
       },
 
       remove(name: string) {
-        const file = path.join(savedSkillsPath, `${name}.md`);
+        const file = skillFileInside(savedSkillsPath, name);
         if (!fs.existsSync(file)) return false;
         fs.unlinkSync(file);
         return true;

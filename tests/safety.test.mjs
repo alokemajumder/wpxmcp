@@ -73,6 +73,15 @@ test("CLI allowlist rejects shell metacharacters", () => {
   assert.match(verdict.reason ?? "", /metacharacters/);
 });
 
+test("CLI allowlist allows shell metacharacters inside a quoted value", () => {
+  // Emulated in PHP, so a metacharacter inside quotes is a literal, not a shell op.
+  assert.equal(inspectCliCommand('option update greeting "Tea & Cake"').allowed, true);
+  assert.equal(inspectCliCommand("option update x 'a | b'").allowed, true);
+  // …but an unquoted one is still refused, including after a flag separator.
+  assert.equal(inspectCliCommand("option update x unquoted&bad").allowed, false);
+  assert.equal(inspectCliCommand("post list > out.txt").allowed, false);
+});
+
 test("eval is never on the allowlist, since the plugin does not implement it", () => {
   const verdict = inspectCliCommand("eval return_something");
   assert.equal(verdict.allowed, false);

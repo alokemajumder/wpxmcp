@@ -1,4 +1,4 @@
-import { findTags, findElements, stripComments } from "./html-scan.js";
+import { findTags, findElements, stripComments, asciiLower } from "./html-scan.js";
 /**
  * Pure SEO helpers for growth.ts: plugin detection, head parsing, and the
  * per-plugin mapping between normalized fields and stored meta keys.
@@ -132,7 +132,9 @@ export function parseHead(html: string): NormalizedSeo {
   const headEnd = doc.search(/<\/head\s*>/i);
   // Comments are dropped first: a commented-out <title> or <meta> is not the page's.
   const head = stripComments(headEnd > 0 ? doc.slice(0, headEnd) : doc);
-  const headLower = head.toLowerCase();
+  // ASCII-only lowering: findTags slices `head` by indices located in this copy,
+  // and a locale case fold (İ → "i̇") would change the length and desync them.
+  const headLower = asciiLower(head);
   const metas = findTags(head, "meta", headLower).map((t) => parseAttributes(t.tag));
   const links = findTags(head, "link", headLower).map((t) => parseAttributes(t.tag));
   const byName = (name: string) => metas.find((a) => (a.name ?? "").toLowerCase() === name)?.content ?? null;

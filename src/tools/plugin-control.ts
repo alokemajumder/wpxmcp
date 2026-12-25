@@ -4,7 +4,7 @@ import { audit, issueConfirmation, consumeConfirmation, fingerprintOp } from "..
 import type { WordPressClient } from "../lib/client.js";
 import { protectedOptionReason } from "./power.js";
 import { resolveSiteUrl, isSameSite } from "./site.js";
-import { readCapped, requireHelper } from "../lib/http-utils.js";
+import { readCapped, requireHelper, siteHeadersFor } from "../lib/http-utils.js";
 import {
   parseAdminStructure, buildFormBody, stableFieldValues, closeMatches, VOLATILE_FIELDS, missingGroupOptions, looksIncomplete,
   type AdminForm, type AdminStructure,
@@ -98,7 +98,7 @@ async function tokenisedRequest(
   const headers: Record<string, string> = {
     "User-Agent": "wpxmcp/2.1 (admin)",
     Accept: "text/html,*/*;q=0.8",
-    ...(client.site.headers ?? {}),
+    ...siteHeadersFor(client.site, url),
   };
   if (method === "POST") headers["Content-Type"] = "application/x-www-form-urlencoded";
 
@@ -580,6 +580,12 @@ export function pluginControlTools(ctx: ToolContext): Array<ToolSpec<any>> {
         const posted = await tokenisedRequest(client, ns, freshAction, "POST", freshBuilt.body, flow);
         if (posted.authFailed) {
           return ok({ submitted: false, refused: true, reason: "The POST was redirected to the login screen — the admin token was not accepted." }, "Nothing was submitted.");
+        }
+        if (posted.status >= 400) {
+          // A 4xx/5xx means the save did not happen (a failed nonce check, a capability
+          // denial, a plugin fatal). Reporting submitted:true here would be a false success.
+          audit({ site: client.site.id, tool: "submit_admin_form", action: "submit", target: freshAction, outcome: "error", detail: `HTTP ${posted.status}` });
+          return ok({ submitted: false, refused: true, post_status: posted.status, reason: `The form POST returned HTTP ${posted.status}, so the settings were not saved. The screen may require a capability the admin token's user lacks, or the plugin rejected the request.` }, "Nothing was submitted.");
         }
         audit({ site: client.site.id, tool: "submit_admin_form", action: "submit", target: freshAction, outcome: "ok", detail: freshBuilt.changed.map((c) => c.name).join(",").slice(0, 200) });
 

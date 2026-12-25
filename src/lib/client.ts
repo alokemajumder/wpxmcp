@@ -59,7 +59,11 @@ export const MAX_RESPONSE_BYTES = 32 * 1024 * 1024;
  * override. Anything deciding what a request does must compare this form.
  */
 export function phpParamName(key: string): string {
-  const trimmed = key.replace(/^ +/, "");
+  // PHP truncates a parameter name at the first NUL byte, so "_method\0x" arrives
+  // in $_GET as "_method". Anything that decides what a request does must see the
+  // same name PHP will, or a NUL suffix would hide a method override from it.
+  const noNul = key.split("\0")[0];
+  const trimmed = noNul.replace(/^ +/, "");
   const bracket = trimmed.indexOf("[");
   const base = bracket === -1 || trimmed.indexOf("]", bracket) !== -1 ? (bracket === -1 ? trimmed : trimmed.slice(0, bracket)) : trimmed;
   return base.replace(/[ .[]/g, "_");
@@ -83,8 +87,32 @@ export function methodOverride(route: string, query?: Record<string, unknown>): 
   return override?.toUpperCase();
 }
 
+/**
+ * A query-parameter name must carry no control character. PHP truncates a name
+ * at NUL and rewrites some bytes, so a key like "_method\0x" would reach $_GET as
+ * "_method" — a method override that slipped past the name the server code saw.
+ */
+function assertSafeQueryKey(key: string) {
+  if (/[\u0000-\u001f\u007f]/.test(key)) {
+    throw new Error(
+      `A query parameter name contains a control character, so the request was refused: such a name can mean one thing to this server and another to PHP. Remove it.`
+    );
+  }
+}
+
 /** A route may only name a path under the REST prefix — never climb out of it. */
 function assertSafeRoute(path: string) {
+  // Control characters (TAB, LF, CR and friends), "#" and "\" must be refused in
+  // the raw route. `new URL()` silently strips whitespace control chars and drops
+  // a "#" fragment, so a route like "/wp/v2/users\n" would be *checked* with the
+  // character present (missing the sensitive-route match) but *sent* without it,
+  // reaching the real endpoint with no confirmation. Reject them before they split
+  // the checked route from the sent one.
+  if (/[\u0000-\u0020\u007f#\\]/.test(path)) {
+    throw new Error(
+      `The route "${path.slice(0, 200).replace(/[\u0000-\u001f\u007f]/g, "?")}" contains a control character, "#" or "\\", so it was refused: those can make the sent request differ from the one that was checked. Use the route exactly as discover_rest_routes lists it.`
+    );
+  }
   let decoded = path;
   try {
     decoded = decodeURIComponent(path);
@@ -176,11 +204,13 @@ export class WordPressClient {
     // caller-supplied one would silently send the request to a different route
     // from the one that was checked, described and audited.
     for (const [key, value] of new URLSearchParams(inlineQuery)) {
+      assertSafeQueryKey(key);
       if (phpParamName(key) !== "rest_route") url.searchParams.append(key, value);
     }
     if (query) {
       for (const [key, value] of Object.entries(query)) {
         if (value === undefined || value === null || value === "") continue;
+        assertSafeQueryKey(key);
         if (phpParamName(key) === "rest_route") continue;
         if (Array.isArray(value)) {
           if (value.length === 0) continue;
@@ -258,9 +288,13 @@ export class WordPressClient {
     // — or have one replayed as an "idempotent GET" — through `_method`.
     const override = methodOverride(route, options.query);
     const effective = override ?? method;
-    if (override && effective !== "GET" && effective !== "HEAD" && this.site.writable === false) {
+    // Enforce read-only here, under every tool, for any effective write — not only
+    // when a tool remembers to call assertWritable, and not only when the write
+    // arrives through a _method override. This is the single chokepoint every
+    // request passes through.
+    if (effective !== "GET" && effective !== "HEAD" && this.site.writable === false) {
       throw new Error(
-        `Site "${this.site.id}" is configured read-only (writable: false), so a request carrying _method=${override} was refused.`
+        `Site "${this.site.id}" is configured read-only (writable: false), so a ${override ? `request carrying _method=${override}` : `${effective} request`} was refused.`
       );
     }
     const idempotent = method === "GET" && (effective === "GET" || effective === "HEAD");

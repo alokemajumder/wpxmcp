@@ -44,6 +44,13 @@ test("parseHead normalizes tags regardless of attribute order and quoting", () =
   assert.deepEqual(h.schema_types.sort(), ["Article", "NewsArticle", "WebPage"]);
 });
 
+test("parseHead handles a Turkish dotted İ without desyncing tag slicing", () => {
+  // asciiLower keeps length; a locale fold (İ → "i̇") would shift findTags indices.
+  const h = parseHead(`<head><title>İstanbul</title><meta name="description" content="İzmir rehberi"></head>`);
+  assert.equal(h.title, "İstanbul");
+  assert.equal(h.description, "İzmir rehberi");
+});
+
 test("normalizeYoastHead reads robots and schema from yoast_head_json", () => {
   const n = normalizeYoastHead({ title: "T", description: "D", canonical: "https://e.com/", robots: { index: "noindex", follow: "follow" }, og_image: [{ url: "https://e.com/a.jpg" }], schema: { "@graph": [{ "@type": "Article" }] } });
   assert.equal(n.robots.noindex, true);

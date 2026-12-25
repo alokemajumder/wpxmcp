@@ -2,9 +2,9 @@
   "manifest_version": "0.3",
   "name": "wpxmcp",
   "display_name": "wpxmcp — WordPress",
-  "version": "2.1.1",
+  "version": "2.1.2",
   "description": "Manage self-hosted WordPress sites: content, SEO, security audits, profiling, plugin settings, themes, WP-CLI and guarded SQL.",
-  "long_description": "An open-source MCP server that operates self-hosted WordPress sites the way an administrator would. 150 tools cover content, media, users and comments; SEO metadata across the major SEO plugins; security audits with known-vulnerability lookups; request profiling and error-log analysis; plugin settings and wp-admin screens; block themes, theme.json validation and accessibility checks; emulated WP-CLI and guarded SQL. Destructive operations preview first and need a single-use confirm token. Create an Application Password under Users → Profile in wp-admin and enter it below. To manage several sites, or to deploy remotely on Cloudflare Workers, see the repository.",
+  "long_description": "An open-source MCP server that operates self-hosted WordPress sites the way an administrator would. 150 tools cover content, media, users and comments; SEO metadata across the major SEO plugins; security audits with known-vulnerability lookups; request profiling and error-log analysis; plugin settings and wp-admin screens; block themes, theme.json validation and accessibility checks; emulated WP-CLI and guarded SQL. Bulk edits, SQL, search-replace, plugin-settings writes and admin-form submissions preview first and need a single-use confirm token; permanent deletes need an explicit confirm. Create an Application Password under Users → Profile in wp-admin and enter it below. To manage several sites, or to deploy remotely on Cloudflare Workers, see the repository.",
   "author": {
     "name": "Aloke Majumder",
     "url": "https://github.com/alokemajumder"
@@ -17,13 +17,23 @@
   "documentation": "https://github.com/alokemajumder/wpxmcp/tree/main/docs",
   "support": "https://github.com/alokemajumder/wpxmcp/issues",
   "license": "MIT",
-  "keywords": ["wordpress", "cms", "seo", "security", "wp-cli", "woocommerce", "themes"],
+  "keywords": [
+    "wordpress",
+    "cms",
+    "seo",
+    "security",
+    "wp-cli",
+    "woocommerce",
+    "themes"
+  ],
   "server": {
     "type": "node",
     "entry_point": "dist/index.js",
     "mcp_config": {
       "command": "node",
-      "args": ["${__dirname}/dist/index.js"],
+      "args": [
+        "${__dirname}/dist/index.js"
+      ],
       "env": {
         "WORDPRESS_URL": "${user_config.wordpress_url}",
         "WORDPRESS_USERNAME": "${user_config.wordpress_username}",
@@ -54,7 +64,11 @@
     }
   },
   "compatibility": {
-    "platforms": ["darwin", "win32", "linux"],
+    "platforms": [
+      "darwin",
+      "win32",
+      "linux"
+    ],
     "runtimes": {
       "node": ">=22.0.0"
     }

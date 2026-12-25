@@ -56,6 +56,31 @@ test("a route cannot climb out of the REST API or be redirected by rest_route", 
   assert.equal(url.searchParams.getAll("rest_route").length, 1);
 });
 
+test("a control character or # in a route cannot desync the checked route from the sent one", () => {
+  const client = clientFor({ id: "c", url: "https://h.test" });
+  // new URL() strips whitespace control chars and drops a # fragment, so these
+  // would be checked with the character and sent without it. They must be refused.
+  for (const route of ["/wp/v2/users\n", "/wp/v2/users\t", "/wp/v2/users\r", "/wp/v2/users#", "/wpxmcp\t/v1/cli", "/wp/v2/posts/.\t./users", "/wp/v2/users\u0000"]) {
+    assert.throws(() => client.buildUrl(route), /refused/, JSON.stringify(route));
+  }
+  // A clean route with ordinary query still builds.
+  assert.match(client.buildUrl("/wp/v2/posts", { status: "draft" }), /wp\/v2\/posts\?status=draft$/);
+});
+
+test("a NUL-suffixed _method key cannot smuggle a method override past the guards", () => {
+  // PHP truncates the name at NUL, so "_method\0x" would arrive as "_method".
+  assert.equal(phpParamName("_method\u0000x").toLowerCase(), "_method");
+  assert.equal(methodOverride("/x", { "_method\u0000": "DELETE" }), "DELETE");
+  const client = clientFor({ id: "c", url: "https://h.test" });
+  assert.throws(() => client.buildUrl("/wp/v2/users/2", { "_method\u0000": "DELETE" }), /refused/);
+});
+
+test("a read-only site refuses a plain write even when a tool forgets assertWritable", async () => {
+  const client = clientFor({ id: "ro2", url: "https://ro.test", username: "u", appPassword: "p", writable: false });
+  await assert.rejects(() => client.request("/wp/v2/posts", { method: "POST", body: {} }), /read-only/);
+  await assert.rejects(() => client.request("/wp/v2/posts/1", { method: "DELETE" }), /read-only/);
+});
+
 /* ---------------------------- rest_api ----------------------------- */
 
 test("rest_api refuses companion-plugin writes and confirms destructive ones", () => {
@@ -77,6 +102,15 @@ test("rest_api refuses companion-plugin writes and confirms destructive ones", (
     assert.ok(restPolicy("POST", route, {}).confirm, route);
   }
   assert.ok(restPolicy("POST", "/batch/v1", { requests: [{ method: "DELETE", path: "/wp/v2/posts/1" }] }).confirm);
+
+  // A batch must not fail open: an object-shaped `requests` (which PHP decodes to
+  // a list), and a sensitive sub-path hidden behind a control character, are
+  // still caught rather than waved through with an empty policy.
+  assert.match(restPolicy("POST", "/batch/v1", { requests: { 0: { method: "POST", path: "/wpxmcp/v1/cli" } } }).refuse ?? "", /dedicated tool/);
+  assert.ok(restPolicy("POST", "/batch/v1", { requests: { 0: { method: "DELETE", path: "/wp/v2/posts/1" } } }).confirm, "object-shaped batch is inspected");
+  assert.ok(restPolicy("POST", "/batch/v1", { requests: "oops" }).confirm, "an uninspectable batch is confirmed, not waved through");
+  assert.ok(restPolicy("POST", "/batch/v1", { requests: [{ method: "POST", path: "/wp/v2/users\n" }] }).confirm, "a control char cannot hide a sensitive sub-path");
+  assert.ok(restPolicy("POST", "/wp/v2/users\t", {}).confirm, "a control char cannot hide a sensitive route");
 });
 
 /* ---------------------------- run_wp_cli --------------------------- */
@@ -182,6 +216,35 @@ test("file_path only reads media that is meant to be published", () => {
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("documents and archives upload only from WPX_UPLOAD_ROOTS; media uploads from anywhere", () => {
+  const previous = process.env.WPX_UPLOAD_ROOTS;
+  delete process.env.WPX_UPLOAD_ROOTS;
+  try {
+    const home = os.homedir();
+    // With no roots set, a document/archive by guessable path is refused…
+    assert.throws(() => assertUploadable(path.join(home, "Documents", "taxes.pdf")), /WPX_UPLOAD_ROOTS/);
+    assert.throws(() => assertUploadable(path.join(home, "Documents", "passwords.csv")), /WPX_UPLOAD_ROOTS/);
+    assert.throws(() => assertUploadable(path.join(home, "archive.zip")), /WPX_UPLOAD_ROOTS/);
+    // …while ordinary media is allowed.
+    assert.doesNotThrow(() => assertUploadable(path.join(home, "Pictures", "photo.jpg")));
+    assert.doesNotThrow(() => assertUploadable(path.join(home, "fonts", "x.woff2")));
+  } finally {
+    if (previous === undefined) delete process.env.WPX_UPLOAD_ROOTS;
+    else process.env.WPX_UPLOAD_ROOTS = previous;
+  }
+});
+
+/* ------------------------------ skills ----------------------------- */
+
+test("a saved skill cannot shadow a built-in playbook or escape the skills directory", async () => {
+  // Both refusals fire before the filesystem is touched, so no WPX_HOME is needed.
+  const { saveSkill, deleteSkill } = await import("../dist/lib/skills.js");
+  assert.throws(() => saveSkill("accessibility", "x", {}), /built-in/, "a bundled name is protected");
+  assert.throws(() => saveSkill("../evil", "x", {}), /not a valid skill name/);
+  assert.throws(() => deleteSkill("../../victim/README"), /not a valid skill name/, "a traversal name never reaches the filesystem");
+  assert.throws(() => deleteSkill("a/b"), /not a valid skill name/);
 });
 
 /* ----------------------------- transport --------------------------- */

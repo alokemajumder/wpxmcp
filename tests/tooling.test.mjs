@@ -20,6 +20,16 @@ test("stripHtml removes markup, scripts and entities", () => {
   assert.equal(stripHtml("<p>Hello &amp; welcome</p>"), "Hello & welcome");
   assert.equal(stripHtml("<script>evil()</script><p>Safe</p>"), "Safe");
   assert.equal(stripHtml("<!-- wp:paragraph --><p>Body</p>"), "Body");
+  assert.equal(stripHtml("<style>.a{color:red}</style>Text"), "Text");
+  assert.equal(stripHtml("keep<b>mid</b>end"), "keep mid end");
+  assert.equal(stripHtml("before<tag never closed"), "before", "a '<' with no closing '>' drops the rest, as a browser would");
+});
+
+test("stripHtml stays linear on pathological markup (no catastrophic backtracking)", () => {
+  const start = Date.now();
+  stripHtml("<".repeat(300_000));
+  stripHtml("<script>".repeat(50_000));
+  assert.ok(Date.now() - start < 1000, "a quadratic scan would take far longer than a second here");
 });
 
 test("wordCount counts visible words, not markup", () => {

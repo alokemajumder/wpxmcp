@@ -2,7 +2,7 @@ import { z } from "zod";
 import { defineTool, ok, siteIdSchema, type ToolContext, type ToolSpec } from "../lib/tooling.js";
 import type { WordPressClient } from "../lib/client.js";
 import { resolveSiteUrl, isSameSite } from "./site.js";
-import { requireHelper } from "../lib/http-utils.js";
+import { requireHelper, siteHeadersFor } from "../lib/http-utils.js";
 
 export const PROFILE_SECTIONS = ["template", "queries", "assets", "http", "hooks", "errors", "conditionals", "memory"] as const;
 export type ProfileSection = (typeof PROFILE_SECTIONS)[number];
@@ -61,7 +61,7 @@ export interface FetchTiming {
  */
 async function fetchProfiled(client: WordPressClient, start: URL): Promise<FetchTiming> {
   const timeoutMs = client.site.timeoutMs ?? 60_000;
-  const headers = { "User-Agent": "wpxmcp/2.1 (profiler)", Accept: "text/html,*/*;q=0.8", ...(client.site.headers ?? {}) };
+  const baseHeaders = { "User-Agent": "wpxmcp/2.1 (profiler)", Accept: "text/html,*/*;q=0.8" };
   const t0 = Date.now();
   let current = start;
   const redirects: string[] = [];
@@ -69,7 +69,7 @@ async function fetchProfiled(client: WordPressClient, start: URL): Promise<Fetch
   try {
     for (let hop = 0; ; hop++) {
       const hopStart = Date.now();
-      const res = await fetch(current, { headers, redirect: "manual", signal: AbortSignal.timeout(timeoutMs) });
+      const res = await fetch(current, { headers: { ...baseHeaders, ...siteHeadersFor(client.site, current) }, redirect: "manual", signal: AbortSignal.timeout(timeoutMs) });
       const ttfb = Date.now() - hopStart;
       const location = res.status >= 300 && res.status < 400 ? res.headers.get("location") : null;
       const body = await drainCounted(res, MAX_BODY_BYTES);

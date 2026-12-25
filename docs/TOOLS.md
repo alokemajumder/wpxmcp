@@ -6,12 +6,12 @@
 
 | Mark | Meaning |
 | --- | --- |
-| 🔌 | Needs the [companion plugin](COMPANION_PLUGIN.md) — 37 tools. Core WordPress has no REST route for what they do |
-| ➕ | Works on stock WordPress, returns more with the companion plugin — 11 tools |
+| 🔌 | Needs the [companion plugin](COMPANION_PLUGIN.md) — 40 tools. Core WordPress has no REST route for what they do |
+| ➕ | Works on stock WordPress, returns more with the companion plugin — 8 tools |
 | ⚠️ | Destructive: previews first and needs a `confirm_token` or explicit confirmation — 22 tools |
 | 👁 | Read-only |
 
-113 of 150 tools work against a stock WordPress install with nothing added.
+110 of 150 tools work against a stock WordPress install with nothing added.
 
 ---
 
@@ -204,8 +204,8 @@ Settings, admin screens and forms of any installed plugin, operated the way an a
 | `update_global_styles` |  | Update a block theme's global styles — palette, typography, spacing, per-block styling. |
 | `list_block_types` | 👁 | List the block types registered on the site, with their attributes. |
 | `list_reusable_blocks` | 👁 | List the site's reusable blocks / synced patterns — the fragments editors reuse across pages. |
-| `get_theme_mods` | ➕ 👁 | Read the active theme's Customizer settings (theme mods) — logo, colors, layout options and anything else the theme registers there. |
-| `set_theme_mod` | ➕ | Write one Customizer setting (theme mod) for the active theme. |
+| `get_theme_mods` | 🔌 👁 | Read the active theme's Customizer settings (theme mods) — logo, colors, layout options and anything else the theme registers there. |
+| `set_theme_mod` | 🔌 | Write one Customizer setting (theme mod) for the active theme. |
 
 ---
 
@@ -221,7 +221,7 @@ Settings, admin screens and forms of any installed plugin, operated the way an a
 | `list_revisions` | 👁 | List the stored revisions of a piece of content, so you can see what changed and when — and recover a previous version if an edit went wrong. |
 | `restore_revision` |  | Restore a piece of content to an earlier revision. |
 | `get_content_meta` | ➕ 👁 | Read the custom fields (post meta) on a content item, including keys that are not registered with show_in_rest and therefore invisible to get_content. |
-| `set_content_meta` | ➕ | Write custom fields (post meta) on a content item, including keys not registered with show_in_rest — which core REST refuses to write. |
+| `set_content_meta` | 🔌 | Write custom fields (post meta) on a content item, including keys not registered with show_in_rest — which core REST refuses to write. |
 | `rest_api` |  | Call any WordPress REST endpoint directly — the escape hatch for anything the dedicated tools do not cover, including routes registered by plugins such as WooCommerce, Yoast or ACF. |
 | `discover_rest_routes` | 👁 | List the REST namespaces and routes the site actually registers, including those added by plugins. |
 

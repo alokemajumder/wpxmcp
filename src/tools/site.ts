@@ -48,9 +48,13 @@ export function resolveSiteUrl(siteUrl: string, input: string): URL {
 /** Core collections where a write changes who can log in, what code runs, or site-wide configuration. */
 const SENSITIVE_WRITE_ROUTES = /^\/wp\/v2\/(users|plugins|themes|settings|application-passwords)(\/|$)/;
 
-/** A route as WordPress will match it: decoded, lower-cased, single slashes, no query. */
+/** A route as WordPress will match it: decoded, lower-cased, single slashes, no query, no control chars. */
 function canonicalRoute(route: string): string {
-  let path = String(route ?? "").split("?")[0];
+  // Strip control characters and a "#" fragment first, both here and before "?".
+  // A sub-request path inside a /batch/v1 body does not pass through the client's
+  // URL builder, so without this a path like "/wp/v2/users\n" would be judged on
+  // the raw string (missing the sensitive-route match) while the server trims it.
+  let path = String(route ?? "").replace(/[\u0000-\u001f\u007f]/g, "").split("#")[0].split("?")[0];
   try {
     path = decodeURIComponent(path);
   } catch {
@@ -90,8 +94,12 @@ export function restPolicy(method: string, route: string, body: unknown, helperN
   }
 
   if (path.startsWith("/batch/")) {
-    const requests = (body as any)?.requests;
-    if (!Array.isArray(requests)) return {};
+    const raw = (body as any)?.requests;
+    // PHP's json_decode turns {"0":{…}} into a list WordPress accepts, so an
+    // object-shaped `requests` must be inspected too, not waved through. Anything
+    // that is neither an array nor an object is a batch we cannot read — confirm it.
+    const requests = Array.isArray(raw) ? raw : raw && typeof raw === "object" ? Object.values(raw) : undefined;
+    if (!requests) return { confirm: "is a batch whose sub-requests could not be inspected" };
     let confirm: string | undefined;
     for (const sub of requests) {
       const inner = restPolicy(String(sub?.method ?? "POST"), String(sub?.path ?? ""), sub?.body, helperNamespace);
@@ -511,6 +519,7 @@ export function siteConfigTools(ctx: ToolContext) {
       title: "Write custom fields",
       description:
         "Write custom fields (post meta) on a content item, including keys not registered with show_in_rest — which core REST refuses to write. Needs the companion plugin. Values are stored as standard post meta, so they survive if this tooling is removed.",
+      companion: "required",
       schema: {
         site_id: siteIdSchema,
         id: z.number().int().describe("Content ID."),

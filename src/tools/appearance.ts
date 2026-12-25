@@ -694,6 +694,7 @@ export function appearanceTools(ctx: ToolContext) {
       readOnly: true,
       description:
         "Read the active theme's Customizer settings (theme mods) — logo, colors, layout options and anything else the theme registers there. Classic themes keep much of their configuration here rather than in options.",
+      companion: "required",
       schema: { site_id: siteIdSchema },
       handler: async ({ site_id }) => {
         const client = site(site_id);
@@ -710,6 +711,7 @@ export function appearanceTools(ctx: ToolContext) {
       name: "set_theme_mod",
       title: "Set a Customizer setting",
       description: "Write one Customizer setting (theme mod) for the active theme. What is valid depends entirely on the theme — read get_theme_mods first to see the keys it uses.",
+      companion: "required",
       schema: {
         site_id: siteIdSchema,
         key: z.string().describe("Theme mod name, e.g. \"custom_logo\" or a theme-specific key."),

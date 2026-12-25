@@ -53,16 +53,16 @@ Most WordPress MCP servers are one of three things: a thin wrapper over the REST
 ### What you get here and nowhere else in one package
 
 1. **It diagnoses, it does not just edit.** `profile_url` gives per-request queries with the plugin and `file:line` that issued them, duplicate queries, external HTTP calls and the template that rendered the page. `tail_error_log` groups fatals by the plugin responsible. `security_audit` probes from outside and checks every installed plugin against the WPVulnerability database. `inspect_options` and `inspect_database` attribute bloat to whoever left it. The other servers can change a post; they cannot tell you *why the page is slow*.
-2. **It operates any installed plugin, even one with no API.** `inspect_plugin` maps what a plugin exposes; `update_plugin_settings` writes through WordPress's own settings save so the plugin's sanitiser runs; `admin_page` and `submit_admin_form` read and submit real wp-admin screens as the administrator — previewed, diffed, backed up, with one-call undo.
-3. **It verifies outcomes.** After a change it reads the *rendered* page, not the status code — which is how it finds the stale cache, then purges WP Rocket, LiteSpeed, W3TC, SiteGround, Kinsta or WP Engine and checks again.
-4. **Its guardrails are enforced twice and tested to refuse.** Every destructive path previews and returns a single-use, argument-bound `confirm_token`. The same rules are enforced again inside the companion plugin, because the plugin's routes are reachable by anything holding the site's credentials. The escape hatches (`rest_api`, `run_wp_cli`, SQL, admin forms) cannot be used to walk around the dedicated tools — and [`audit/run5.mjs`](audit/run5.mjs) attacks each of those seams against a live WordPress on every release.
+2. **It operates any installed plugin, even one with no API.** `inspect_plugin` maps what a plugin exposes; `update_plugin_settings` writes through WordPress's own settings save so the plugin's sanitiser runs — previewed, backed up, with one-call undo; `admin_page` and `submit_admin_form` read and submit real wp-admin screens as the administrator, previewed and diffed.
+3. **It verifies outcomes.** Its instructions and playbooks have the agent read the *rendered* page after a change, not the status code — which is how it finds a stale cache, then purges WP Rocket, LiteSpeed, W3TC, SiteGround, Kinsta or WP Engine (`purge_cache` re-checks automatically) and looks again.
+4. **Its guardrails are built to refuse, and tested.** Bulk edits, SQL, search-replace, plugin-settings writes and admin-form submissions preview first and need a single-use, argument-bound `confirm_token`; permanent deletes need an explicit `confirm`. The companion plugin independently re-enforces the SQL lexer, the WP-CLI allowlist, the protected-option list and the theme-file path limits, because its routes are reachable by anything holding the site's credentials. `rest_api` confirms every `DELETE` and every write to users, plugins, themes, settings and application passwords and refuses the plugin's own routes; `run_wp_cli` confirms commands that delete, overwrite or grant. [`audit/run5.mjs`](audit/run5.mjs) attacks these seams against a live WordPress before each release.
 5. **One server, every site, your account.** One deployment on your own Cloudflare account (or `node dist/index.js` on a laptop) drives a whole fleet. Credentials sit in Worker Secrets — not on each laptop, not on a vendor's servers. `fleet_report` checks every site in one call.
-6. **The site needs nothing installed for 113 of the 150 tools.** The companion plugin is optional and only adds what WordPress core has no API for at all.
-7. **No meter.** MIT-licensed, no subscription, no request quota, no telemetry.
+6. **The site needs nothing installed for 110 of the 150 tools.** The companion plugin is optional and only adds what WordPress core has no API for at all.
+7. **No meter.** The server is MIT-licensed (the companion plugin is GPL-2.0-or-later, as WordPress plugins must be); no subscription, no request quota, no telemetry.
 
 ### It is not reinventing the wheel
 
-wpxmcp is built on what WordPress already ships: the **REST API**, **Application Passwords** and the **Abilities API** (it is a client of `wp-abilities/v1`, so plugin-registered abilities just work). When a plugin offers its own REST route or ability, wpxmcp uses it — so the plugin's validation, hooks and cache invalidation run. It falls back in order: ability → REST → the plugin's own settings save → WP-CLI → guarded SQL.
+wpxmcp is built on what WordPress already ships: the **REST API**, **Application Passwords** and the **Abilities API** (it is a client of `wp-abilities/v1`, so plugin-registered abilities just work). When a plugin offers its own REST route or ability, wpxmcp uses it — so the plugin's validation, hooks and cache invalidation run. Its instructions direct the agent to prefer, in order: ability → REST → the plugin's own settings save → WP-CLI → guarded SQL.
 
 ### Side by side
 
@@ -73,8 +73,8 @@ wpxmcp is built on what WordPress already ships: the **REST API**, **Application
 | Install on each site | Required | No | Required | **Optional** |
 | Remote, with central credentials | On the site itself | No — per laptop | Vendor's servers | **Your Cloudflare account** |
 | Diagnostics: profiling, error log, security, database | — | — | Varies | **Yes** |
-| Operate plugin settings and wp-admin screens | — | — | Varies | **Yes, previewed and undoable** |
-| Preview + confirm before destruction | Up to each ability | Rarely | Varies | **Built in, enforced on both sides** |
+| Operate plugin settings and wp-admin screens | — | — | Varies | **Yes — settings previewed, backed up, undoable; forms previewed and diffed** |
+| Preview + confirm before destruction | Up to each ability | Rarely | Varies | **Built in (server-side); plugin re-checks SQL, options, paths** |
 | Cost and limits | Free | Free | Subscription, quotas | **Free, no cap** |
 | Can you read and change it | Yes (GPL) | Yes | No | **Yes (MIT)** |
 
@@ -90,8 +90,8 @@ The official adapter is complementary, not a rival: install it if you like, and 
 
 ### The power of open source, in practice
 
-- **Auditable guardrails.** Every safety claim in [SECURITY.md](SECURITY.md) is code you can read and a test you can run — and each was verified to *refuse*, not just to exist.
-- **Extensible by you.** Add a tool with one `defineTool({...})`; save your team's conventions as a playbook with `save_skill`.
+- **Auditable guardrails.** Every safety claim in [SECURITY.md](SECURITY.md) is code you can read, and the live suites in [`audit/`](audit/) exercise the guards against a throwaway WordPress — checking they *refuse*, not just that they exist. (The suites are run by hand before a release; CI runs the unit tests.)
+- **Extensible by you.** Add a tool with one `defineTool({...})`; save your team's conventions as a playbook with `save_skill` (on a local server — the stateless Worker cannot persist them).
 - **Yours to deploy.** Cloudflare Workers free tier, or `node dist/index.js` on a laptop. No telemetry; the only outside services it calls are the ones a tool names (WordPress.org, the WPVulnerability database, stock-photo APIs you configure).
 
 ---
@@ -122,12 +122,12 @@ The official adapter is complementary, not a rival: install it if you like, and 
 - `check_accessibility` on any page or draft preview; `apply_style_variation`, `list_block_patterns`, classic PHP + Tailwind scaffolding
 
 **SEO and content teams**
-- `get_seo_meta` / `set_seo_meta` across Yoast, Rank Math, AIOSEO, SEOPress and The SEO Framework — and a check that what is stored is what actually renders
+- `get_seo_meta` / `set_seo_meta` across Yoast, Rank Math, AIOSEO, SEOPress and The SEO Framework — and a check that what is stored is what actually renders (Yoast and The SEO Framework writes use the companion plugin)
 - `seo_site_check`, `check_links`, `internal_link_report` (orphans and link suggestions), `content_inventory` (CSV), `content_calendar`
-- Page-builder aware: Elementor, Divi, Beaver Builder, Bricks and Breakdance content is detected and never corrupted by an HTML edit
+- Page-builder aware: Elementor, Divi, Beaver Builder, Bricks and Breakdance content is detected, and an HTML edit to it returns a warning pointing at the native save path (see the page-builder playbook)
 
 **Agencies**
-- `fleet_report` — every client site in one call: reachability, versions, pending updates, Site Health, noindex left on, HTTPS — worst first
+- `fleet_report` — every client site in one call: reachability, WordPress version, noindex left on, HTTPS — worst first (pending updates, PHP version and Site Health need the companion plugin)
 - One deployment, one bearer token per team, credentials in Worker Secrets instead of on every laptop
 
 **[Every tool →](docs/TOOLS.md)**
@@ -136,14 +136,14 @@ The official adapter is complementary, not a rival: install it if you like, and 
 
 ## Guardrails that hold
 
-- New content is a **draft**; deletes go to the **trash**.
-- Bulk edits, SQL, search-replace, settings changes and form submissions **preview first** and return a single-use `confirm_token` bound to those exact arguments.
-- The escape hatches are held to the same rules: `rest_api` confirms every `DELETE` and every write to users, plugins, themes, settings and application passwords, and refuses writes to the companion plugin's routes; `run_wp_cli` confirms commands that delete, overwrite or grant.
+- New content is a **draft**; deletes go to the **trash**, and a permanent delete needs an explicit `confirm`.
+- Bulk edits, SQL, search-replace, plugin-settings writes and admin-form submissions **preview first** and return a single-use `confirm_token` bound to those exact arguments.
+- The escape hatches are held to the same spirit: `rest_api` confirms every `DELETE` and every write to users, plugins, themes, settings and application passwords, and refuses writes to the companion plugin's routes; `run_wp_cli` confirms commands that delete, overwrite or grant.
 - Theme work happens in a **sandboxed copy**; publishing backs up the previous theme and keeps the theme's identity, so menus, widgets and Site Editor customisations stay attached.
-- Protected options, path traversal, stacked or blocking SQL, off-site fetches and private-network requests are **refused** — at the server *and* in the plugin.
-- Credentials are **never sent over plain `http://`** to a public host, and `create_media` reads only media files from disk — never dot-files, keys or the server's own config.
+- Protected options, path traversal and stacked or blocking SQL are **refused twice** — in the MCP server and again in the plugin. Off-site and private-network fetches are refused at the server (host-pinned on Node; by hostname checks on Workers).
+- Credentials are **never sent over plain `http://`** to a public host, and `create_media` reads only files whose type is in its media map from disk — never dot-files, keys or the server's own config (set `WPX_UPLOAD_ROOTS` to pin it to specific folders).
 - Code snippets are created **disabled**; only a human with `edit_plugins` can switch one on, in wp-admin.
-- Every sensitive action is written to an **append-only audit log**, locally and on the site.
+- Sensitive actions are written to an audit log: **append-only** on a local server (in memory, or KV, on Workers), and a rolling log of the last 500 companion-plugin actions on the site.
 
 ---
 
@@ -151,7 +151,7 @@ The official adapter is complementary, not a rival: install it if you like, and 
 
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/alokemajumder/wpxmcp)
 
-Or three commands:
+Or from the command line:
 
 ```bash
 npm install
@@ -209,9 +209,9 @@ wpxmcp is listed on **[Glama](https://glama.ai/mcp/servers/alokemajumder/wpxmcp)
 
 ## Do you need the companion plugin?
 
-**Not for most work.** 113 of the 150 tools run against a stock WordPress with nothing installed.
+**Not for most work.** 110 of the 150 tools run against a stock WordPress with nothing installed.
 
-The other 37 do things **core WordPress has no API for**: reading the error log, profiling a request, operating admin screens, WP-CLI, SQL, theme files, cache purges and code snippets. Each of those tools names the plugin when it is missing, and tells you how to install it. **[What it adds and how it is secured →](docs/COMPANION_PLUGIN.md)** · **[Comparison and evidence →](docs/COMPARISON.md)**
+The other 40 do things **core WordPress has no API for**: reading the error log, profiling a request, operating admin screens, WP-CLI, SQL, theme files, cache purges and code snippets. Each of those tools names the plugin when it is missing, and tells you how to install it. **[What it adds and how it is secured →](docs/COMPANION_PLUGIN.md)** · **[Comparison and evidence →](docs/COMPARISON.md)**
 
 ---
 
@@ -232,7 +232,7 @@ The other 37 do things **core WordPress has no API for**: reading the error log,
 
 ## Status
 
-**v2.1.1.** CI on Node 22, 24 and 26, PHP 7.4, 8.3 and 8.6, with the Worker build verified on every push.
+**v2.1.2.** CI on Node 22, 24 and 26, PHP 7.4, 8.3 and 8.6, with the Worker build verified on every push.
 
 Every release is verified against a **live WordPress 7.2**, not only unit-tested: the full tool surface exercised over stdio and over HTTP, on both the 2026-07-28 and 2025-era protocols, with every guardrail confirmed to refuse — through the tools and against the plugin directly. Plugin and server are checked against the WordPress 7.2 source and field guide (PHP 7.4–8.6). The suites are in [`audit/`](audit/) and re-runnable against any throwaway WordPress.
 

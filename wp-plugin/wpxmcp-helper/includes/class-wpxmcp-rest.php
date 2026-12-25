@@ -454,15 +454,24 @@ class WPXMCP_REST {
 		}
 
 		// Everything below inspects the statement as MySQL will parse it: string
-		// literals blanked, comments removed, executable comments kept.
-		$code = self::sql_code( $query );
+		// literals blanked, comments removed, executable comments flagged and refused.
+		$had_exec = false;
+		$code     = self::sql_code( $query, true, $had_exec );
 
 		// Whether a backslash escapes the next character depends on the server's
 		// sql_mode (NO_BACKSLASH_ESCAPES), and the two readings disagree about
 		// where a string ends: '\' INTO OUTFILE … is one literal in one mode and
 		// a literal followed by code in the other. The refusals below must hold
 		// under both, so each is tested against both.
-		$readings = array( $code, self::sql_code( $query, false ) );
+		$had_exec_alt = false;
+		$readings     = array( $code, self::sql_code( $query, false, $had_exec_alt ) );
+
+		// Executable (version-gated) comments are refused outright under either
+		// reading: their body runs, and they are a known way to smuggle SQL past a
+		// structural filter.
+		if ( $had_exec || $had_exec_alt ) {
+			return new WP_Error( 'wpxmcp_exec_comment', 'Executable SQL comments ( /*! … */ or /*M! … */ ) are refused — they run on the server and can hide statements from inspection.', array( 'status' => 403 ) );
+		}
 
 		foreach ( $readings as $reading ) {
 			// Reject stacked statements outright.
@@ -618,7 +627,7 @@ class WPXMCP_REST {
 	 *                                  inside a string (false under NO_BACKSLASH_ESCAPES).
 	 * @return string
 	 */
-	public static function sql_code( $sql, $backslash_escapes = true ) {
+	public static function sql_code( $sql, $backslash_escapes = true, &$had_exec_comment = false ) {
 		$sql = (string) $sql;
 		$len = strlen( $sql );
 		$out = '';
@@ -660,11 +669,17 @@ class WPXMCP_REST {
 			if ( '/' === $c && '*' === $next ) {
 				$marker = substr( $sql, $i + 2, 2 );
 				if ( '!' === substr( $marker, 0, 1 ) || 'M!' === $marker ) {
-					// Executable comment (MySQL /*!, MariaDB /*M!): its body runs.
-					$i += ( 'M!' === $marker ) ? 4 : 3;
-					while ( $i < $len && ctype_digit( $sql[ $i ] ) ) {
-						$i++;
-					}
+					// Executable comment (MySQL /*! … */, MariaDB /*M! … */): its body
+					// runs on the server. These version-gated comments have no use in the
+					// statements this endpoint allows, and a quote inside the body can
+					// desync this scanner from MySQL's own parse (hiding a clause or a
+					// second statement from the checks below). Flag it and skip the whole
+					// span; run_sql refuses any query that contains one. (A /*! that sits
+					// inside a string literal never reaches here — the literal is consumed
+					// above — so this flags only executable comments outside strings.)
+					$had_exec_comment = true;
+					$end = strpos( $sql, '*/', $i + 2 );
+					$i   = ( false === $end ) ? $len : $end + 2;
 					$out .= ' ';
 					continue;
 				}

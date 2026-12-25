@@ -65,9 +65,12 @@ export function bulkTools(ctx: ToolContext) {
           throw new Error("Nothing to do — supply `changes`, `content_edits`, or both.");
         }
 
-        // Collect the target set.
+        // Collect the target set. An explicit `ids` — even an empty array — means
+        // "exactly these", so an empty list updates nothing; only an absent `ids`
+        // falls through to the filter query. (Treating `ids: []` as match-all would
+        // turn a request for no items into a site-wide bulk update.)
         let items: any[] = [];
-        if (args.filter?.ids?.length) {
+        if (args.filter?.ids !== undefined) {
           if (args.filter.ids.length > args.limit) {
             throw new Error(`${args.filter.ids.length} ids were given but \`limit\` is ${args.limit}. Raise \`limit\` or send fewer ids — nothing is dropped silently.`);
           }

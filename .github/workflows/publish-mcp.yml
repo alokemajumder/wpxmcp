@@ -16,17 +16,24 @@ permissions:
   contents: read
 
 jobs:
-  publish:
+  # Build, test, attach the bundle to the release, and hand server.json to the
+  # publish job as an artifact. This job runs npm (and therefore dependency
+  # code), so it is kept away from the OIDC id-token that could publish to the
+  # registry — it holds only contents: write, to upload the bundle.
+  build:
     runs-on: ubuntu-latest
     permissions:
-      id-token: write   # OIDC authentication to the MCP Registry
       contents: write   # attach the bundle to the release
     env:
-      MCP_PUBLISHER_VERSION: v1.8.42
       RELEASE_TAG: ${{ github.event.release.tag_name || inputs.tag }}
       GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # On workflow_dispatch the default checkout is the branch the workflow
+          # runs on, not the release being published. Pin it to the tag so the
+          # bundle is built from exactly that release.
+          ref: ${{ github.event.release.tag_name || inputs.tag }}
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -61,6 +68,31 @@ jobs:
             '.version = $v | .packages[0].identifier = $url | .packages[0].fileSha256 = $sha' \
             server.json > server.tmp && mv server.tmp server.json
           cat server.json
+
+      - name: Hand server.json to the publish job
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
+        with:
+          name: server-json
+          path: server.json
+          if-no-files-found: error
+          retention-days: 1
+
+  # Publish to the MCP Registry over OIDC. No npm, no dependency code: it holds
+  # the id-token but only contents: read, and takes the already-built server.json
+  # as an artifact.
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write   # OIDC authentication to the MCP Registry
+      contents: read
+    env:
+      MCP_PUBLISHER_VERSION: v1.8.42
+    steps:
+      - name: Fetch the built server.json
+        uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6.0.0
+        with:
+          name: server-json
 
       - uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2
 

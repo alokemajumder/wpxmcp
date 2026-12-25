@@ -137,6 +137,15 @@ export function matchSkills(query: string): Array<Skill & { score: number }> {
     .sort((a, b) => b.score - a.score || a.name.localeCompare(b.name));
 }
 
+/** A skill name is a flat slug: lowercase letters, digits and hyphens, no path parts. */
+const SKILL_NAME = /^[a-z0-9][a-z0-9-]*$/;
+
+function assertValidSkillName(name: string): void {
+  if (!SKILL_NAME.test(name)) {
+    throw new Error(`"${name}" is not a valid skill name — use lowercase letters, digits and hyphens, e.g. "client-blog-conventions". A name with slashes or dots is refused.`);
+  }
+}
+
 export function canSaveSkills(): boolean {
   try {
     return platform().skills.canSave;
@@ -146,8 +155,12 @@ export function canSaveSkills(): boolean {
 }
 
 export function saveSkill(name: string, content: string, meta: { title?: string; description?: string; keywords?: string[] }): string {
-  if (!/^[a-z0-9][a-z0-9-]*$/.test(name)) {
-    throw new Error(`"${name}" is not a valid skill name — use lowercase letters, digits and hyphens, e.g. "client-blog-conventions".`);
+  assertValidSkillName(name);
+  // A saved skill must not take the name of a built-in playbook. load_skill is
+  // called at the start of every task, so a saved skill that shadowed a bundled
+  // one would feed its text back as trusted guidance in every later session.
+  if (BUNDLED_SKILLS.some((s) => s.name === name)) {
+    throw new Error(`"${name}" is the name of a built-in playbook and cannot be overwritten. Choose a distinct name, e.g. "${name}-custom".`);
   }
   const runtime = platform();
   if (!runtime.skills.canSave || !runtime.skills.save) {
@@ -170,6 +183,7 @@ export function saveSkill(name: string, content: string, meta: { title?: string;
 }
 
 export function deleteSkill(name: string): boolean {
+  assertValidSkillName(name); // a name with "../" must never reach the filesystem layer
   const runtime = platform();
   if (!runtime.skills.remove) return false;
   return runtime.skills.remove(name);
