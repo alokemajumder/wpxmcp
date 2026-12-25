@@ -219,6 +219,7 @@ The other 40 do things **core WordPress has no API for**: reading the error log,
 
 | | |
 | --- | --- |
+| [Production runbook](docs/PRODUCTION.md) | Go-live sequence and checklist for a real site, all three install paths |
 | [Tool reference](docs/TOOLS.md) | Every tool, generated from the code |
 | [Deploy to Cloudflare](docs/DEPLOY_CLOUDFLARE.md) | Secrets, custom domains, rotation, troubleshooting |
 | [WordPress auth](docs/WORDPRESS_AUTH.md) | Application Passwords, roles, HTTPS, header passthrough |
@@ -232,7 +233,7 @@ The other 40 do things **core WordPress has no API for**: reading the error log,
 
 ## Status
 
-**v2.1.2.** CI on Node 22, 24 and 26, PHP 7.4, 8.3 and 8.6, with the Worker build verified on every push.
+**v2.1.3.** CI on Node 22, 24 and 26, PHP 7.4, 8.3 and 8.6, with the Worker build verified on every push.
 
 Every release is verified against a **live WordPress 7.2**, not only unit-tested: the full tool surface exercised over stdio and over HTTP, on both the 2026-07-28 and 2025-era protocols, with every guardrail confirmed to refuse — through the tools and against the plugin directly. Plugin and server are checked against the WordPress 7.2 source and field guide (PHP 7.4–8.6). The suites are in [`audit/`](audit/) and re-runnable against any throwaway WordPress.
 

@@ -4,7 +4,7 @@ Tags: mcp, ai, rest-api, wp-cli, developer
 Requires at least: 6.0
 Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 2.1.1
+Stable tag: 2.1.3
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -79,6 +79,13 @@ Not accidentally. Theme edits go to a draft; publishing is a separate, explicitl
 Not accidentally. Settings writes and form submissions first return a preview and a confirmation token that must be sent back, the previous value is backed up, and the screens that install, delete or edit plugins and themes, create or delete users, export the site or run updates are refused.
 
 == Changelog ==
+
+= 2.1.3 =
+* Version aligned with the wpxmcp server (the 2.1.2 server release shipped these plugin changes under the plugin's 2.1.1 header; 2.1.3 corrects that and is the version to install).
+* Security: executable, version-gated SQL comments (`/*! ... */`, `/*M! ... */`) are refused by `run_sql` rather than stripped and re-lexed, so a quote inside one cannot desync the inspector from MySQL's own parse. The same characters inside a string literal stay an ordinary value.
+* Security: the protected-option guard no longer blanket-exempts every `wpxmcp_` option during a token-authenticated admin request — only the plugin's own bookkeeping options are exempt, so a token-driven form POST cannot switch on `wpxmcp_snippets`.
+* Security: a settings object read with secrets masked and sent back to change one field no longer writes a `••••` mask over a stored secret; masked values are restored to the stored value before saving.
+* Security: stored PHP snippets do not run while `DISALLOW_FILE_EDIT` or `DISALLOW_FILE_MODS` is set, closing the execution path for any that predate the constant.
 
 = 2.1.1 =
 * WP-CLI: arguments and flags a command does not implement are refused instead of ignored, so "search-replace old new wp_posts" can no longer rewrite every table. --format=json on option update, post meta update, user meta update and theme mod set stores the decoded value.

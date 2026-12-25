@@ -1,15 +1,15 @@
 name: Publish to MCP Registry
 
-# Builds the MCP Bundle, attaches it to the GitHub release, and publishes the
-# server's metadata to the official MCP Registry. Authentication is GitHub
-# OIDC, so there is no token to store.
+# Builds the MCP Bundle and the installable companion-plugin zip, attaches both
+# to the GitHub release, and publishes the server's metadata to the official MCP
+# Registry. Authentication is GitHub OIDC, so there is no token to store.
 on:
   release:
     types: [published]
   workflow_dispatch:
     inputs:
       tag:
-        description: "Existing release tag to publish, e.g. v2.1.1"
+        description: "Existing release tag to publish, e.g. v2.1.3"
         required: true
 
 permissions:
@@ -55,9 +55,14 @@ jobs:
       - run: npm run build
       - run: npm test
       - run: npm run mcpb:build
+      - run: npm run plugin:zip   # fails if the plugin version drifts from the header/define/readme
 
-      - name: Attach the bundle to the release
-        run: gh release upload "$RELEASE_TAG" "build/wpxmcp-$VERSION.mcpb" --clobber
+      - name: Attach the bundle and the companion plugin zip to the release
+        run: |
+          gh release upload "$RELEASE_TAG" "build/wpxmcp-$VERSION.mcpb" --clobber
+          # The zip is named from the plugin's own header version; a filename
+          # mismatch here means the plugin version drifted from package.json.
+          gh release upload "$RELEASE_TAG" "build/wpxmcp-helper-$VERSION.zip" --clobber
 
       - name: Point server.json at the bundle
         run: |

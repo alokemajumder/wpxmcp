@@ -3,7 +3,7 @@
  * Plugin Name:       wpxmcp Helper
  * Plugin URI:        https://github.com/alokemajumder/wpxmcp
  * Description:       Companion plugin for the wpxmcp MCP server. Exposes the things core REST does not: emulated WP-CLI, guarded SQL, theme files and sandboxed drafts, error logs and cache purges, request profiling, developer introspection, plugin settings and admin screens, unregistered post meta, options, snippets and editable fields.
- * Version:           2.1.1
+ * Version:           2.1.3
  * Requires at least: 6.0
  * Requires PHP:      7.4
  * Author:            wpxmcp
@@ -18,7 +18,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
-define( 'WPXMCP_VERSION', '2.1.1' );
+define( 'WPXMCP_VERSION', '2.1.3' );
 define( 'WPXMCP_NAMESPACE', 'wpxmcp/v1' );
 define( 'WPXMCP_FILE', __FILE__ );
 define( 'WPXMCP_DIR', plugin_dir_path( __FILE__ ) );

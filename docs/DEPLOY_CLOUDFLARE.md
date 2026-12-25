@@ -123,7 +123,7 @@ curl https://wpxmcp.<your-subdomain>.workers.dev/health
 ```json
 {
   "service": "wpxmcp",
-  "version": "2.1.2",
+  "version": "2.1.3",
   "runtime": "cloudflare-workers",
   "transport": "streamable-http (stateless)",
   "protocol": ["2026-07-28", "2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"],
