@@ -2,7 +2,7 @@
   "manifest_version": "0.3",
   "name": "wpxmcp",
   "display_name": "wpxmcp — WordPress",
-  "version": "2.1.2",
+  "version": "2.1.3",
   "description": "Manage self-hosted WordPress sites: content, SEO, security audits, profiling, plugin settings, themes, WP-CLI and guarded SQL.",
   "long_description": "An open-source MCP server that operates self-hosted WordPress sites the way an administrator would. 150 tools cover content, media, users and comments; SEO metadata across the major SEO plugins; security audits with known-vulnerability lookups; request profiling and error-log analysis; plugin settings and wp-admin screens; block themes, theme.json validation and accessibility checks; emulated WP-CLI and guarded SQL. Bulk edits, SQL, search-replace, plugin-settings writes and admin-form submissions preview first and need a single-use confirm token; permanent deletes need an explicit confirm. Create an Application Password under Users → Profile in wp-admin and enter it below. To manage several sites, or to deploy remotely on Cloudflare Workers, see the repository.",
   "author": {

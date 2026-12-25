@@ -4,6 +4,19 @@ All notable changes to this project are documented here.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.1.3] — 2026-12-25
+
+A production-packaging release: the companion plugin version is aligned with the server, an installable plugin zip is produced and attached to each release, and a production deployment runbook is added. No server tool behaviour changes from 2.1.2.
+
+### Fixed
+
+- **The companion plugin now reports the correct version.** The 2.1.2 release shipped the plugin's security changes (SQL exec-comment refusal, the narrowed protected-option guard, settings mask write-back, the snippet run-time gate) but left the plugin header, `WPXMCP_VERSION` and `readme.txt` stable tag at 2.1.1, so a site would not recognise them as an update. Everything is now 2.1.3 in lockstep with the server.
+
+### Added
+
+- **An installable companion-plugin zip** (`wpxmcp-helper-<version>.zip`), built by `npm run plugin:zip` and attached to each GitHub release, so the plugin can be installed from **wp-admin → Plugins → Add New → Upload** without cloning the repository.
+- **`docs/PRODUCTION.md`** — a production deployment runbook and go-live checklist covering all three install paths (Cloudflare Worker, desktop `.mcpb`, local stdio/npx), Application Password setup, the companion-plugin install, and the security hardening switches (`WPX_AUTH_TOKEN`, `WPX_UPLOAD_ROOTS`, `WPXMCP_ALLOW_SQL_WRITES`, `WPX_ALLOWED_ORIGINS`).
+
 ## [2.1.2] — 2026-12-25
 
 An end-to-end audit pass: security hardening, correctness fixes, and corrected documentation claims.
