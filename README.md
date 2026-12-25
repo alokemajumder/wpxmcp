@@ -1,4 +1,6 @@
 # wpxmcp
+[![Indexed on TensorBlock MCP Index](https://mcp-index.tensorblock.co/v1/servers/github-alokemajumder-wpxmcp-357e5e80/badge.svg)](https://www.tensorblock.co/mcp/servers/github-alokemajumder-wpxmcp-357e5e80)
+
 
 **The open-source MCP server that runs your WordPress sites like a senior admin would** — content, design, plugins, SEO, performance, security and the whole fleet, from Claude, ChatGPT, Cursor or any MCP client.
 
