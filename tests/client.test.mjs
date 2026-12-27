@@ -77,15 +77,16 @@ test("HTML on a 200 is reported as an error, not returned as data", async () => 
 });
 
 test("a timeout is reported once, not retried", async () => {
-  const server = http.createServer(() => { /* never responds */ });
+  let hits = 0;
+  const server = http.createServer(() => { hits++; /* never responds */ });
   await new Promise((r) => server.listen(0, r));
   const client = new SiteRegistry(loadConfig({
     WPX_SITES: JSON.stringify([{ id: "t", url: `http://127.0.0.1:${server.address().port}`, timeoutMs: 300 }]),
   })).resolve();
-  const started = Date.now();
   try {
     await assert.rejects(() => client.get("/wp/v2/posts"), /timed out after 300ms/);
-    // Retrying a timeout would multiply the wait past the caller's budget.
-    assert.ok(Date.now() - started < 900, "a timeout must not be retried");
+    // Counting hits is deterministic where wall-clock timing is not: a retried
+    // timeout would reach the server a second time (and multiply the caller's wait).
+    assert.equal(hits, 1, "a timeout must not be retried");
   } finally { server.close(); }
 });

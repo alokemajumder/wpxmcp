@@ -83,7 +83,7 @@ test("update_content: edits that miss still write the other supplied fields", as
   });
   const post = client.calls.find((c) => c.method === "POST");
   assert.deepEqual(post.body, { title: "New" });
-  assert.match(res.content[0].text, /"updated": true/);
+  assert.match(res.content[0].text, /"updated":\s*true/);
 });
 
 test("update_content refuses edits when only rendered content is available", async () => {

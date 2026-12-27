@@ -1,4 +1,5 @@
 import type { ToolContext, ToolSpec } from "./lib/tooling.js";
+import { platform } from "./lib/platform.js";
 
 import { siteTools } from "./tools/sites.js";
 import { contentTools } from "./tools/content.js";
@@ -60,31 +61,73 @@ Tools for SQL, WP-CLI, theme files, logs, cache, profiling, plugin settings and 
 need the wpxmcp companion plugin. test_site reports whether it is installed.`;
 
 /**
- * The complete toolset, shared by the stdio and Workers entry points so the two
- * deployments can never drift apart.
+ * Named tool groups. A deployment can expose a subset via the WPX_TOOLS env var,
+ * which trims the tools/list payload every session pays for. Insertion order is
+ * the order tools are registered in.
  */
-export function buildToolset(ctx: ToolContext): Array<ToolSpec<any>> {
-  const tools = [
-    ...siteTools(ctx),
-    ...contentTools(ctx),
-    ...taxonomyTools(ctx),
-    ...mediaTools(ctx),
-    ...userTools(ctx),
-    ...commentTools(ctx),
-    ...pluginTools(ctx),
-    ...themeTools(ctx),
-    ...appearanceTools(ctx),
-    ...siteConfigTools(ctx),
-    ...powerTools(ctx),
-    ...bulkTools(ctx),
-    ...skillTools(ctx),
-    ...opsTools(ctx),
-    ...devTools(ctx),
-    ...profilerTools(ctx),
-    ...themeDevTools(ctx),
-    ...growthTools(ctx),
-    ...pluginControlTools(ctx),
-  ];
+const TOOL_GROUPS: Record<string, (ctx: ToolContext) => Array<ToolSpec<any>>> = {
+  sites: siteTools,
+  content: contentTools,
+  taxonomy: taxonomyTools,
+  media: mediaTools,
+  users: userTools,
+  comments: commentTools,
+  plugins: pluginTools,
+  themes: themeTools,
+  appearance: appearanceTools,
+  "site-settings": siteConfigTools,
+  power: powerTools,
+  bulk: bulkTools,
+  skills: skillTools,
+  ops: opsTools,
+  devtools: devTools,
+  profiler: profilerTools,
+  themedev: themeDevTools,
+  growth: growthTools,
+  "plugin-control": pluginControlTools,
+};
+
+/** Every group name, in registration order. */
+export const TOOL_GROUP_NAMES = Object.keys(TOOL_GROUPS);
+
+/** Always present, so the server stays usable and self-describing even when filtered. */
+const ALWAYS_ON = new Set(["sites"]);
+
+function safeToolsEnv(): string | undefined {
+  // Read lazily and defensively: buildToolset also runs in tests with no platform.
+  try {
+    return platform().env.WPX_TOOLS;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Resolve which groups to build. `spec` (WPX_TOOLS) is a comma-separated allowlist
+ * of group names; empty/unset means every group — the back-compatible default.
+ * "sites" is always included; unknown names are ignored with a warning rather than
+ * failing startup.
+ */
+function selectedGroups(spec: string | undefined): string[] {
+  if (!spec || !spec.trim()) return TOOL_GROUP_NAMES;
+  const requested = new Set(spec.split(",").map((s) => s.trim().toLowerCase()).filter(Boolean));
+  const unknown = [...requested].filter((name) => !(name in TOOL_GROUPS));
+  if (unknown.length) {
+    console.warn(
+      `wpxmcp: WPX_TOOLS lists unknown group(s): ${unknown.join(", ")}. Known groups: ${TOOL_GROUP_NAMES.join(", ")}.`
+    );
+  }
+  return TOOL_GROUP_NAMES.filter((name) => ALWAYS_ON.has(name) || requested.has(name));
+}
+
+/**
+ * The toolset, shared by the stdio and Workers entry points so the two deployments
+ * can never drift apart. Pass `toolsSpec` to override WPX_TOOLS (used in tests).
+ */
+export function buildToolset(ctx: ToolContext, toolsSpec?: string): Array<ToolSpec<any>> {
+  const groups = selectedGroups(toolsSpec ?? safeToolsEnv());
+  const tools: Array<ToolSpec<any>> = [];
+  for (const name of groups) tools.push(...TOOL_GROUPS[name](ctx));
 
   const seen = new Set<string>();
   for (const tool of tools) {

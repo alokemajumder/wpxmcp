@@ -6,7 +6,7 @@
  * docs/DEPLOY_CLOUDFLARE.md for the full walkthrough.
  */
 import { handleMcpRequest } from "./lib/http-transport.js";
-import { setPlatform, createMemoryAudit, type AuditEntry, type Platform } from "./lib/platform.js";
+import { setPlatform, runWithRequestScope, currentRequestScope, createMemoryAudit, type AuditEntry, type Platform } from "./lib/platform.js";
 import { SiteRegistry } from "./lib/registry.js";
 import { loadConfig } from "./lib/config.js";
 import type { ToolContext } from "./lib/tooling.js";
@@ -23,6 +23,8 @@ export interface Env {
   WPX_DEFAULT_SITE?: string;
   /** Shared secret required in the Authorization header. Strongly recommended. */
   WPX_AUTH_TOKEN?: string;
+  /** Optional comma-separated allowlist of tool groups to expose (see TOOL_GROUP_NAMES); unset = all. */
+  WPX_TOOLS?: string;
   /** Comma-separated origins allowed to call this Worker from a browser. */
   WPX_ALLOWED_ORIGINS?: string;
   /** Optional stock-photo providers. */
@@ -42,14 +44,12 @@ function auditMetadata(entry: AuditEntry): AuditEntry {
   return { ...entry, detail: entry.detail ? `${entry.detail.slice(0, 200)}…` : undefined, target: typeof entry.target === "string" ? entry.target.slice(0, 200) : entry.target };
 }
 
-// NOTE: setPlatform() installs a module-global platform, and an isolate may serve
-// several requests at once, so a later request can replace the platform a still
-// in-flight one reads. Everything that varies here is isolate-identical (env, the KV
-// binding, the confirm secret) except `ctx`: under concurrency an audit() from one
-// request can ride another request's ctx.waitUntil, which at worst drops a best-effort
-// KV audit write (the in-memory ring still records it). Closing this fully means
-// threading the platform through ToolContext instead of a global — tracked separately.
-function installWorkerPlatform(env: Env, ctx?: ExecutionContext): Platform {
+// The platform is a module global and everything on it is isolate-stable, so it is
+// safe to share across the concurrent requests an isolate may serve. The one value
+// that must follow the individual request — its `waitUntil` — is not stored here; it
+// rides in AsyncLocalStorage (see runWithRequestScope in fetch() below), so an audit
+// write extends the lifetime of the request that triggered it.
+function installWorkerPlatform(env: Env): Platform {
   const runtime: Platform = {
     kind: "workers",
     env: env as unknown as Record<string, string | undefined>,
@@ -66,7 +66,7 @@ function installWorkerPlatform(env: Env, ctx?: ExecutionContext): Platform {
         const write = env.WPX_AUDIT
           .put(key, JSON.stringify(entry), { expirationTtl: 60 * 60 * 24 * 90, metadata: auditMetadata(entry) })
           .catch(() => undefined);
-        ctx?.waitUntil(write);
+        currentRequestScope()?.waitUntil?.(write);
       }
     },
 
@@ -244,16 +244,20 @@ export default {
     const denied = await authorize(request, env, cors);
     if (denied) return denied;
 
-    installWorkerPlatform(env, ctx);
+    installWorkerPlatform(env);
 
-    return handleMcpRequest(request, {
-      headers: cors,
-      onerror: (error) => console.error(`wpxmcp: ${error.message}`),
-      createServer: () => {
-        const registry = new SiteRegistry(loadConfig(env as unknown as Record<string, string | undefined>));
-        const ctx: ToolContext = { registry };
-        return createWpxServer(ctx);
-      },
-    });
+    // Carry this request's waitUntil in AsyncLocalStorage for the duration of the
+    // call, so audit writes deep inside tool handlers extend this request's lifetime.
+    return runWithRequestScope({ waitUntil: ctx ? ctx.waitUntil.bind(ctx) : undefined }, () =>
+      handleMcpRequest(request, {
+        headers: cors,
+        onerror: (error) => console.error(`wpxmcp: ${error.message}`),
+        createServer: () => {
+          const registry = new SiteRegistry(loadConfig(env as unknown as Record<string, string | undefined>));
+          const toolCtx: ToolContext = { registry };
+          return createWpxServer(toolCtx);
+        },
+      })
+    );
   },
 };

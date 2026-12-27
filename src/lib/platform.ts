@@ -7,6 +7,8 @@
  * and degrades explicitly rather than throwing something inscrutable.
  */
 
+import { AsyncLocalStorage } from "node:async_hooks";
+
 export type RuntimeKind = "node" | "workers";
 
 export interface AuditEntry {
@@ -59,6 +61,31 @@ let current: Platform | null = null;
 
 export function setPlatform(platform: Platform) {
   current = platform;
+}
+
+/**
+ * Per-request scope. The platform is a module global, and a Workers isolate may
+ * serve several requests at once; everything on the platform is isolate-stable
+ * (env, the KV binding, the confirm secret) except the request's `waitUntil`,
+ * which must belong to the request currently running. That one value rides here
+ * in AsyncLocalStorage instead, so a best-effort audit write extends the right
+ * request's lifetime without threading `ctx` through all ~99 audit() call sites.
+ * Inert on Node (no waitUntil, disk writes are synchronous).
+ */
+export interface RequestScope {
+  waitUntil?: (promise: Promise<unknown>) => void;
+}
+
+const requestScope = new AsyncLocalStorage<RequestScope>();
+
+/** Runs `fn` within a request scope visible to currentRequestScope() in its async tree. */
+export function runWithRequestScope<T>(scope: RequestScope, fn: () => T): T {
+  return requestScope.run(scope, fn);
+}
+
+/** The scope of the request currently running, or undefined outside one. */
+export function currentRequestScope(): RequestScope | undefined {
+  return requestScope.getStore();
 }
 
 export function platform(): Platform {
