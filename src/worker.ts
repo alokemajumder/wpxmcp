@@ -42,6 +42,13 @@ function auditMetadata(entry: AuditEntry): AuditEntry {
   return { ...entry, detail: entry.detail ? `${entry.detail.slice(0, 200)}…` : undefined, target: typeof entry.target === "string" ? entry.target.slice(0, 200) : entry.target };
 }
 
+// NOTE: setPlatform() installs a module-global platform, and an isolate may serve
+// several requests at once, so a later request can replace the platform a still
+// in-flight one reads. Everything that varies here is isolate-identical (env, the KV
+// binding, the confirm secret) except `ctx`: under concurrency an audit() from one
+// request can ride another request's ctx.waitUntil, which at worst drops a best-effort
+// KV audit write (the in-memory ring still records it). Closing this fully means
+// threading the platform through ToolContext instead of a global — tracked separately.
 function installWorkerPlatform(env: Env, ctx?: ExecutionContext): Platform {
   const runtime: Platform = {
     kind: "workers",

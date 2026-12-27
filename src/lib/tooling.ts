@@ -18,11 +18,16 @@ export const siteIdSchema = z
   .string()
   .optional()
   .describe(
-    "Which configured WordPress site to act on. Optional — with a single site configured it is used automatically; with several, the default site is used unless you name one. Run list_sites for valid ids."
+    // Kept short on purpose: this string is embedded in ~157 tool schemas, so every
+    // extra character is paid once per tool in the tools/list payload. list_sites
+    // carries the full explanation of ids and the default.
+    "Which configured site to act on; omit to use the only or default site. See list_sites for ids."
   );
 
 export function ok(payload: unknown, note?: string): CallToolResult {
-  const text = typeof payload === "string" ? payload : JSON.stringify(payload, null, 2);
+  // Compact, not pretty-printed: the model reads every tool result, and two-space
+  // indentation adds ~10-30% tokens to a structured payload for no benefit to it.
+  const text = typeof payload === "string" ? payload : JSON.stringify(payload);
   return { content: [{ type: "text", text: note ? `${note}\n\n${text}` : text }] };
 }
 

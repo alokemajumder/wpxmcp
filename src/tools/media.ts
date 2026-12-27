@@ -67,7 +67,11 @@ export function isPrivateAddress(address: string): boolean {
     ip = `${hi >> 8}.${hi & 255}.${lo >> 8}.${lo & 255}`;
   }
   if (/^\d+\.\d+\.\d+\.\d+$/.test(ip)) {
-    const [a, b, c] = ip.split(".").map(Number);
+    // Parse octets the way the OS resolver (inet_aton) does: a leading zero means
+    // octal, so "0177.0.0.1" is 127.0.0.1, not 177.x. Number()/parseInt(…,10) would
+    // read it as 177 and wave loopback through. An octet invalid in its base yields
+    // NaN, which fails every test below and is caught downstream as unresolvable.
+    const [a, b, c] = ip.split(".").map((o) => parseInt(o, o.length > 1 && o[0] === "0" ? 8 : 10));
     return a === 0 || a === 10 || a === 127 ||
       (a === 100 && b >= 64 && b <= 127) ||
       (a === 169 && b === 254) ||

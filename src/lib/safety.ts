@@ -165,6 +165,14 @@ export async function consumeConfirmation(token: string, fingerprint: string): P
     // Drop only what can no longer be replayed anyway.
     const now = Date.now();
     for (const [key, expiry] of spent) if (expiry <= now) spent.delete(key);
+    // Hard ceiling, so a flood of still-live tokens cannot grow the map without
+    // bound. Evict the soonest-to-expire first — the ones with the narrowest
+    // remaining replay window. Correctness still rests on the signature and the
+    // ten-minute expiry (and, when configured, the shared KV guard), not on this.
+    if (spent.size > 1000) {
+      const byExpiry = [...spent.entries()].sort((a, b) => a[1] - b[1]);
+      for (let i = 0; i < byExpiry.length && spent.size > 1000; i++) spent.delete(byExpiry[i][0]);
+    }
   }
   return { valid: true };
 }
