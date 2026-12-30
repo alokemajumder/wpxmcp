@@ -21,7 +21,7 @@ import { themeDevTools } from "./tools/themedev.js";
 import { growthTools } from "./tools/growth.js";
 import { pluginControlTools } from "./tools/plugin-control.js";
 
-export const VERSION = "2.1.3";
+export const VERSION = "2.1.4";
 
 export const INSTRUCTIONS = `wpxmcp manages self-hosted WordPress sites over the REST API.
 
@@ -90,8 +90,11 @@ const TOOL_GROUPS: Record<string, (ctx: ToolContext) => Array<ToolSpec<any>>> = 
 /** Every group name, in registration order. */
 export const TOOL_GROUP_NAMES = Object.keys(TOOL_GROUPS);
 
-/** Always present, so the server stays usable and self-describing even when filtered. */
-const ALWAYS_ON = new Set(["sites"]);
+/**
+ * Always present, so the server stays usable and self-describing even when filtered:
+ * the instructions open with load_skill and list_sites, so both must exist.
+ */
+const ALWAYS_ON = new Set(["sites", "skills"]);
 
 function safeToolsEnv(): string | undefined {
   // Read lazily and defensively: buildToolset also runs in tests with no platform.
@@ -118,6 +121,25 @@ function selectedGroups(spec: string | undefined): string[] {
     );
   }
   return TOOL_GROUP_NAMES.filter((name) => ALWAYS_ON.has(name) || requested.has(name));
+}
+
+/** The groups a deployment exposes, after WPX_TOOLS is applied. */
+export function activeToolGroups(toolsSpec?: string): string[] {
+  return selectedGroups(toolsSpec ?? safeToolsEnv());
+}
+
+/**
+ * The server instructions for this deployment. They name tools from most groups, so
+ * when WPX_TOOLS hides some, say so — otherwise the model is told to call tools it
+ * was never given.
+ */
+export function buildInstructions(toolsSpec?: string): string {
+  const groups = activeToolGroups(toolsSpec);
+  if (groups.length === TOOL_GROUP_NAMES.length) return INSTRUCTIONS;
+  return `${INSTRUCTIONS}
+
+This deployment exposes only these tool groups: ${groups.join(", ")}. A tool named above that is
+not in your tool list is switched off here — say so rather than working around it.`;
 }
 
 /**

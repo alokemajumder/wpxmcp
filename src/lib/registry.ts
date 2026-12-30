@@ -32,7 +32,8 @@ export class SiteRegistry {
         `No WordPress sites are configured. Set WORDPRESS_URL / WORDPRESS_USERNAME / WORDPRESS_APP_PASSWORD for a single site, or point WPX_SITES_FILE at a sites.json for several. See the README for the exact shape.`
       );
     }
-    const id = siteId ?? this.config.defaultSiteId!;
+    // An empty string is how some models fill an optional field; it means "the default".
+    const id = siteId?.trim() || this.config.defaultSiteId!;
     const site = this.config.sites.find((s) => s.id === id);
     if (!site) {
       throw new Error(

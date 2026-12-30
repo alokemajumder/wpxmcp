@@ -63,8 +63,47 @@ Configuration is validated when it loads, and a mistake stops the server with a 
 | `UNSPLASH_ACCESS_KEY` / `PEXELS_API_KEY` | Stock photo search |
 | `WPX_ALLOW_PRIVATE_URLS` | Set to `true` to let `create_media` (downloads by `url`) and `check_links` (external links) reach private, loopback and local-network addresses. Off by default, because those fetches run with the server's own network access. The configured WordPress host is always allowed |
 | `WPX_UPLOAD_ROOTS` | **Local only.** Directories `create_media` may read `file_path` from, separated by `:` (`;` on Windows). Unset, any media file outside hidden directories and `WPX_HOME` can be read |
+| `WPX_TOOLS` | Comma-separated list of tool groups to expose, e.g. `content,taxonomy,media`. Unset means all 150 tools. See [Exposing fewer tools](#exposing-fewer-tools) |
 | `WPX_AUTH_TOKEN` | **Workers only** — the bearer token clients must present. At least 32 characters; a shorter one is refused with `503` |
 | `WPX_ALLOWED_ORIGINS` | **Workers only** — comma-separated CORS origins, or `*` |
+
+---
+
+## Exposing fewer tools
+
+Every session starts by sending the model the full tool list. With all 150 tools that is about 174 KB, roughly 43,000 tokens, before the first question is asked. If a deployment only publishes content, most of that is paid for nothing.
+
+`WPX_TOOLS` narrows the server to the groups you name:
+
+```
+WPX_TOOLS=content,taxonomy,media
+```
+
+| Group | Tools | What it covers |
+| --- | --- | --- |
+| `sites` | 4 | `list_sites`, `test_site` and friends. **Always on** |
+| `skills` | 4 | `load_skill` and the playbook tools. **Always on** |
+| `content` | 9 | Posts, pages and custom post types |
+| `taxonomy` | 8 | Categories, tags, custom taxonomies |
+| `media` | 7 | Media library |
+| `users` | 6 | Users and roles |
+| `comments` | 6 | Comment moderation |
+| `plugins` | 9 | Install, activate, update plugins |
+| `themes` | 16 | Theme drafts, files, preview and publish |
+| `appearance` | 23 | Menus, widgets, templates, global styles, blocks |
+| `site-settings` | 11 | Settings, `rest_api`, route discovery, `get_page_html` |
+| `power` | 12 | SQL, WP-CLI, abilities, options, snippets, fields |
+| `bulk` | 3 | Bulk update and content/media audits |
+| `ops` | 4 | Error log, cache purge, backups, security audit |
+| `devtools` | 4 | Registry and database inspection |
+| `profiler` | 2 | `profile_url`, `get_template_for_url` |
+| `themedev` | 7 | theme.json validation, accessibility, style variations |
+| `growth` | 8 | SEO meta, link checks, inventory, fleet report |
+| `plugin-control` | 7 | Plugin settings and wp-admin screens |
+
+A content-only server (`content,taxonomy,media`) sends about a quarter of the full list. Names are case-insensitive; an unknown name is logged and ignored instead of stopping the server. When groups are hidden, the server instructions tell the model which ones, so it reports a missing tool instead of working around it.
+
+On Cloudflare set it as a plain variable (`vars` in `wrangler.json`, or **Settings → Variables and Secrets**); it is not a secret.
 
 ---
 

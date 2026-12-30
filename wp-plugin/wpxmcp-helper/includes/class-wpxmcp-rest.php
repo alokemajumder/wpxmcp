@@ -529,6 +529,12 @@ class WPXMCP_REST {
 			$query .= "\nLIMIT " . ( $max_rows + 1 );
 		}
 
+		// Optimizer hints look like comments to the inspection above but are honoured
+		// by the server: MAX_EXECUTION_TIME(0) and SET_VAR(...) undo the limits set below.
+		if ( false !== strpos( $query, '/*+' ) ) {
+			return new WP_Error( 'wpxmcp_optimizer_hint', 'Optimizer hints ( /*+ … */ ) are refused — they can override the statement time limit. Remove the hint.', array( 'status' => 403 ) );
+		}
+
 		$wpdb->suppress_errors( true );
 
 		// A leading SELECT/WITH/EXPLAIN keyword does not make a statement harmless:

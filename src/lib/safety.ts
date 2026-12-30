@@ -153,14 +153,19 @@ export async function consumeConfirmation(token: string, fingerprint: string): P
       reason: "The arguments changed since the preview was generated, so the token no longer matches. Re-run without a token to preview the new operation, then confirm that.",
     };
   }
-  const shared = platform().spentTokens;
-  const tokenHash = shared ? await sha256Hex(token) : "";
-  if (spent.has(token) || (shared && (await shared.has(tokenHash).catch(() => false)))) {
-    return { valid: false, reason: "That confirm_token has already been used. Re-run the tool without a token to get a fresh preview." };
-  }
-
+  const used = { valid: false as const, reason: "That confirm_token has already been used. Re-run the tool without a token to get a fresh preview." };
+  // Check and mark in one synchronous step. With an await in between (the shared
+  // store below), parallel calls carrying the same token all passed the check
+  // before any of them recorded it.
+  if (spent.has(token)) return used;
   spent.set(token, decoded.x);
-  if (shared) await shared.add(tokenHash, decoded.x).catch(() => undefined);
+
+  const shared = platform().spentTokens;
+  if (shared) {
+    const tokenHash = await sha256Hex(token);
+    if (await shared.has(tokenHash).catch(() => false)) return used;
+    await shared.add(tokenHash, decoded.x).catch(() => undefined);
+  }
   if (spent.size > 500) {
     // Drop only what can no longer be replayed anyway.
     const now = Date.now();
@@ -313,7 +318,13 @@ export interface SqlVerdict {
 }
 
 export function inspectSql(rawQuery: string, allowMutations: boolean): SqlVerdict {
-  const { normalized, execComment } = lexSql(rawQuery, true);
+  const { normalized } = lexSql(rawQuery, true);
+  // Which escape mode applies is the server's setting (NO_BACKSLASH_ESCAPES), and a
+  // comment that is inert text under one can be live code under the other:
+  //   select '\' /*! , load_file(...) */ -- '
+  // So a comment counts if either reading of the statement finds one.
+  const execComment = lexSql(rawQuery, true).execComment || lexSql(rawQuery, false).execComment
+    || lexSql(normalized, false).execComment;
 
   // Executable (version-gated) comments run on the server and can be crafted so a
   // quote inside the body changes how the rest of the statement parses. They have

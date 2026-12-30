@@ -3,7 +3,7 @@
  * Plugin Name:       wpxmcp Helper
  * Plugin URI:        https://github.com/alokemajumder/wpxmcp
  * Description:       Companion plugin for the wpxmcp MCP server. Exposes the things core REST does not: emulated WP-CLI, guarded SQL, theme files and sandboxed drafts, error logs and cache purges, request profiling, developer introspection, plugin settings and admin screens, unregistered post meta, options, snippets and editable fields.
- * Version:           2.1.3
+ * Version:           2.1.4
  * Requires at least: 6.0
  * Requires PHP:      7.4
  * Author:            wpxmcp
@@ -18,7 +18,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
-define( 'WPXMCP_VERSION', '2.1.3' );
+define( 'WPXMCP_VERSION', '2.1.4' );
 define( 'WPXMCP_NAMESPACE', 'wpxmcp/v1' );
 define( 'WPXMCP_FILE', __FILE__ );
 define( 'WPXMCP_DIR', plugin_dir_path( __FILE__ ) );
@@ -102,6 +102,12 @@ function wpxmcp_is_protected_option( $name ) {
 		return true;
 	}
 
+	// The plugin's own transients are options too (without a persistent object
+	// cache): _transient_wpxmcp_sr_* is the search-replace dry-run marker and
+	// _transient_wpxmcp_admin_tok_* is an admin token. Writing them directly would
+	// forge a preview that never ran, or a token that was never issued.
+	$name = preg_replace( '/^_(site_)?transient_(timeout_)?/', '', $name );
+
 	return 0 === strpos( $name, 'wpxmcp_' );
 }
 
@@ -121,6 +127,12 @@ function wpxmcp_read_option( $name ) {
 	$lower = strtolower( trim( (string) $name ) );
 	if ( 0 === strpos( $lower, 'wpxmcp_settings_backup_' ) || 'wpxmcp_preview_tokens' === $lower ) {
 		return '[withheld: internal wpxmcp state that may contain secrets — use restore_plugin_settings]';
+	}
+	// Salts live in the database when wp-config.php does not define them. They sign
+	// every cookie and nonce on the site, and nothing legitimate needs to read them.
+	if ( preg_match( '/^(auth|secure_auth|logged_in|nonce)_(key|salt)$/', $lower )
+		|| preg_match( '/^_(site_)?transient_(timeout_)?wpxmcp_/', $lower ) ) {
+		return '[withheld: a secret that signs logins and tokens on this site]';
 	}
 	return get_option( $name );
 }

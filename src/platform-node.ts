@@ -134,7 +134,20 @@ export function installNodePlatform(): Platform {
       if (!fs.existsSync(file)) return memory.read(limit, site);
       let lines: string[];
       try {
-        lines = fs.readFileSync(file, "utf8").trim().split("\n").filter(Boolean);
+        // Only the tail: the log is append-only and never rotated, so reading it whole
+        // to return a handful of entries blocked the event loop on a long-lived install.
+        const TAIL = 1024 * 1024;
+        const size = fs.statSync(file).size;
+        const fd = fs.openSync(file, "r");
+        try {
+          const buf = Buffer.alloc(Math.min(size, TAIL));
+          fs.readSync(fd, buf, 0, buf.length, size - buf.length);
+          lines = buf.toString("utf8").trim().split("\n").filter(Boolean);
+          // The first line of a partial read is cut mid-entry.
+          if (size > TAIL) lines.shift();
+        } finally {
+          fs.closeSync(fd);
+        }
       } catch {
         return memory.read(limit, site);
       }

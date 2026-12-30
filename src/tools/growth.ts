@@ -778,7 +778,7 @@ export function growthTools(ctx: ToolContext): Array<ToolSpec<any>> {
               }
               const slug = slugFromUrl(b.url)?.replace(/__trashed$/, "");
               if (!slug) break;
-              const res = await client.get<any[]>(route, { slug: `${slug},${slug}__trashed`, status: "any", context: "edit", _fields: "id,status,link", per_page: 1 });
+              const res = await client.get<any[]>(route, { slug: `${slug},${slug}__trashed`, status: "publish,future,draft,pending,private,trash", context: "edit", _fields: "id,status,link", per_page: 1 });
               if (res.data?.[0]) { b.target = { id: res.data[0].id, type: name, status: res.data[0].status }; break; }
             } catch { /* not in this type */ }
           }

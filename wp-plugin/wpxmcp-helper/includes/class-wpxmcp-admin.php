@@ -115,6 +115,13 @@ class WPXMCP_Admin {
 	 * @return string|null
 	 */
 	private static function forbidden_post_reason( $path, $query ) {
+		// Match the query the way PHP will read it, not as it was typed:
+		// "page=%77pxmcp-snippets" is page=wpxmcp-snippets by the time WordPress sees it.
+		$args = array();
+		parse_str( (string) $query, $args );
+		$page  = isset( $args['page'] ) && is_scalar( $args['page'] ) ? strtolower( (string) $args['page'] ) : '';
+		$query = 'page=' . $page;
+		$path  = strtolower( (string) $path );
 		foreach ( self::$forbidden_posts as $rule ) {
 			if ( preg_match( $rule[0], $path ) && ( null === $rule[1] || preg_match( $rule[1], (string) $query ) ) ) {
 				return $rule[2];
@@ -1616,6 +1623,14 @@ class WPXMCP_Admin {
 		if ( '' === $path ) {
 			$path = 'index.php';
 		}
+		// One canonical spelling per script, so the screen rules cannot be sidestepped:
+		// "./plugins.php", "a//plugins.php" and "plugins.php/x.php" (PATH_INFO) all
+		// run plugins.php while looking like something else. Lowercased because a
+		// case-insensitive filesystem serves "Plugins.php" as plugins.php.
+		$path = strtolower( $path );
+		if ( preg_match( '#(^|/)\.(/|$)|//|\.php/#', $path ) ) {
+			return new WP_Error( 'wpxmcp_bad_path', sprintf( 'Only a plain wp-admin script path can be fetched; "%s" is not one.', $input ), array( 'status' => 400 ) );
+		}
 		// Only .php scripts inside wp-admin are addressable, no directory traversal.
 		if ( false !== strpos( $path, '..' ) || ! preg_match( '#^[A-Za-z0-9_./-]+\.php$#', $path ) ) {
 			return new WP_Error( 'wpxmcp_bad_path', sprintf( 'Only wp-admin PHP scripts can be fetched; "%s" is not one.', $input ), array( 'status' => 400 ) );
@@ -1755,8 +1770,12 @@ class WPXMCP_Admin {
 		if ( ! is_array( $req ) || empty( $req['user_id'] ) ) {
 			return;
 		}
-		// Single use: consumed before anything else can go wrong.
-		delete_transient( $key );
+		// Single use: consumed before anything else can go wrong — and only the
+		// request that actually removed it proceeds, so two racing requests cannot
+		// both authenticate with one token.
+		if ( ! delete_transient( $key ) ) {
+			return;
+		}
 
 		$request_uri    = isset( $_SERVER['REQUEST_URI'] ) ? (string) wp_unslash( $_SERVER['REQUEST_URI'] ) : ''; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
 		$request_path   = $this->admin_relative_path( $request_uri );
@@ -1772,6 +1791,22 @@ class WPXMCP_Admin {
 		// token was minted before this version was installed.
 		if ( 'POST' === $request_method && ! is_wp_error( $request_path ) && null !== self::forbidden_post_reason( $request_path, $request_query ) ) {
 			return;
+		}
+		// admin-ajax.php and admin-post.php are how plugin forms submit, so they
+		// stay open — except for the core actions that do what the screens above
+		// forbid (install, update, delete or edit plugin and theme code, add users).
+		if ( ! is_wp_error( $request_path ) && in_array( $request_path, array( 'admin-ajax.php', 'admin-post.php' ), true ) ) {
+			// phpcs:ignore WordPress.Security.NonceVerification.Recommended
+			$ajax_action = isset( $_REQUEST['action'] ) && is_scalar( $_REQUEST['action'] ) ? strtolower( (string) wp_unslash( $_REQUEST['action'] ) ) : '';
+			$forbidden   = array(
+				'install-plugin', 'update-plugin', 'delete-plugin', 'install-theme', 'update-theme', 'delete-theme',
+				'edit-theme-plugin-file', 'add-user', 'destroy-sessions', 'toggle-auto-updates',
+				'wp-privacy-export-personal-data', 'wp-privacy-erase-personal-data',
+			);
+			if ( in_array( $ajax_action, $forbidden, true ) ) {
+				wpxmcp_audit( 'admin_token.refused', array( 'path' => $request_path, 'reason' => 'core action ' . $ajax_action ) );
+				return;
+			}
 		}
 
 		if ( is_wp_error( $request_path )

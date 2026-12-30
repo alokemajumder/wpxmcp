@@ -33,7 +33,11 @@ export function compareVersions(a: string, b: string): number {
     const s = String(v ?? "").trim().replace(/^v/i, "");
     const m = /^([0-9][0-9.]*)(.*)$/.exec(s);
     const nums = (m ? m[1] : "0").split(".").filter((x) => x !== "").map((x) => Number(x) || 0);
-    const pre = m ? m[2].replace(/^[-_.+]/, "").toLowerCase() : s.toLowerCase();
+    let pre = m ? m[2].replace(/^[-_.+]/, "").toLowerCase() : s.toLowerCase();
+    // Only a real pre-release tag sorts below the release. "5.2.1-free", "2.0-pro"
+    // and "1.4+build7" are editions and build metadata of the release itself —
+    // reading them as pre-releases reported fixed plugins as still vulnerable.
+    if (m && !/^(alpha|beta|rc|dev|pre|preview|nightly|a|b)[-._]?\d*$/.test(pre)) pre = "";
     return { nums, pre };
   };
   const x = split(a);

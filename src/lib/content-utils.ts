@@ -132,7 +132,11 @@ export async function resolveUrl(client: WordPressClient, rawUrl: string): Promi
 
   let url: URL;
   try {
-    url = new URL(rawUrl.trim().startsWith("http") ? rawUrl.trim() : `https://${rawUrl.trim()}`);
+    const input = rawUrl.trim();
+    // "/about-us/" is a path on this site, not a host called "about-us".
+    url = input.startsWith("/") && !input.startsWith("//")
+      ? new URL(input, client.baseUrl.replace(/\/+$/, "") + "/")
+      : new URL(/^https?:\/\//i.test(input) ? input : `https://${input.replace(/^\/\//, "")}`);
   } catch {
     return { found: false, candidatesTried, notes: [`"${rawUrl}" is not a parseable URL.`] };
   }
@@ -205,8 +209,16 @@ export async function resolveUrl(client: WordPressClient, rawUrl: string): Promi
     // permalink matches the requested path and never guess between them.
     const pickBySlug = (items: any[] | undefined): any | undefined => {
       if (!items || items.length === 0) return undefined;
-      if (items.length === 1) return items[0];
       const want = normalizeUrlForCompare(url.toString());
+      if (items.length === 1) {
+        // One hit is not proof. /company/about-us/ is a child page, but a post with
+        // the slug "about-us" is a single hit too — and the caller may be about to
+        // write to whatever this returns. A published item has a real permalink, so
+        // hold it to the requested path; drafts have none worth comparing.
+        const only = items[0];
+        if (segments.length > 1 && only?.status === "publish" && only?.link && normalizeUrlForCompare(only.link) !== want) return undefined;
+        return only;
+      }
       const exact = items.find((it) => it?.link && normalizeUrlForCompare(it.link) === want);
       if (!exact) {
         notes.push(`"${slug}" matched ${items.length} ${typeName} items under different paths; none matches the exact URL, so it was not resolved. Pass ?p=<id> or the exact permalink.`);

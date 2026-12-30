@@ -26,7 +26,7 @@ Creating a theme from scratch, or changing `.php` templates, `functions.php` or 
 3. Edit: `read_theme_file` with `theme` and `path`, then `edit_theme_file` with `theme`, `path` and `edits` (or `write_theme_file` for new files). PHP is syntax-checked before saving.
 4. Design tokens live in `theme.css` as custom properties mapped to Tailwind names in `functions.php`: `bg-surface`, `bg-surface-alt`, `text-ink`, `text-ink-muted`, `bg-primary`, `text-primary-contrast`, `border-border-token`, `rounded-theme`, `shadow-card`, `max-w-container`. Use these, not raw hex or arbitrary values.
 5. Register the fields the client will edit: `register_fields` (see `editable-fields`).
-6. `get_preview_url` with `theme: "{draft id}"` and `path`, then check pages with `get_page_html` with `url`, `mode: "summary"` and `preview_token`, and `check_accessibility` with `url` and `preview_token`.
+6. `get_preview_url` with `theme: "{draft id}"` and `path`, then check pages with `get_page_html` with `url`, `mode: "summary"` and `preview_token` (the `wpxmcp_preview` value in the `preview_url` it returned), and `check_accessibility` with `url` and the same `preview_token`.
 7. `backup_status`, then `publish_draft_theme` with `confirm: true`. Theme mods (logo, menu locations) are copied to the draft if it has none.
 
 ## Verify
@@ -36,7 +36,7 @@ Creating a theme from scratch, or changing `.php` templates, `functions.php` or 
 
 ## Report back
 
-Give the preview URL before publishing, and after publishing the backup name returned; rollback is `activate_theme` with `stylesheet: "{previous}"` and `confirm: true`. Note that the scaffold loads Tailwind's Play CDN script, which compiles CSS in the browser and is meant for development; recommend a compiled stylesheet for a high-traffic production site.
+Give the preview URL before publishing, and after publishing the backup name returned; rollback is `activate_theme` with `stylesheet: "{backup}"` (the `backup` name `publish_draft_theme` returned) and `confirm: true`; `previous` is only the right target when the result says `mode: "switch"`. Note that the scaffold loads Tailwind's Play CDN script, which compiles CSS in the browser and is meant for development; recommend a compiled stylesheet for a high-traffic production site.
 
 ## Reference: template hierarchy (most specific first)
 

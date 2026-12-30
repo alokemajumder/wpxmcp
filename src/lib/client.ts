@@ -12,7 +12,16 @@ export interface RequestOptions {
   /** Absolute route including namespace, e.g. "/wp/v2/posts". */
   headers?: Record<string, string>;
   timeoutMs?: number;
+  /**
+   * A POST that only reads. Four companion-plugin routes take their input as a
+   * POST body but change nothing — a read-only SQL statement, a read-only WP-CLI
+   * command, and issuing a token to view a page — and a `writable: false` site
+   * is exactly where inspection matters most. Honoured for those routes alone.
+   */
+  readIntent?: boolean;
 }
+
+const READ_INTENT_ROUTES = /\/(sql|cli|admin\/token|profile\/token)$/;
 
 export interface WPResponse<T = any> {
   data: T;
@@ -134,7 +143,10 @@ const PHP_NOTICE = /^\s*(?:<br\s*\/?>\s*)?(?:<b>)?(?:PHP )?(?:Warning|Notice|Dep
  * with display_errors on they are printed before WordPress sends its headers,
  * which also downgrades the Content-Type to text/html. Anything else stays text.
  */
-function parseBody(text: string, contentType: string): unknown {
+/** Set by parseBody when a body that should have been JSON was not. */
+const UNPARSED = Symbol("unparsed");
+
+function parseBody(text: string, contentType: string, state?: { [UNPARSED]?: boolean }): unknown {
   let candidate = text;
   while (PHP_NOTICE.test(candidate)) candidate = candidate.replace(PHP_NOTICE, "");
   const trimmed = candidate.trim();
@@ -142,7 +154,7 @@ function parseBody(text: string, contentType: string): unknown {
     try {
       return JSON.parse(trimmed);
     } catch {
-      /* not JSON after all */
+      if (state) state[UNPARSED] = true;
     }
   }
   return text;
@@ -175,6 +187,7 @@ export class WordPressClient {
   private typeCache?: { at: number; data: any };
   private taxonomyCache?: { at: number; data: any };
   private routeCache?: { at: number; namespaces: string[]; routes: string[] };
+  private namespaceCache?: { at: number; namespaces: string[] };
 
   constructor(public readonly site: SiteConfig) {}
 
@@ -292,7 +305,8 @@ export class WordPressClient {
     // when a tool remembers to call assertWritable, and not only when the write
     // arrives through a _method override. This is the single chokepoint every
     // request passes through.
-    if (effective !== "GET" && effective !== "HEAD" && this.site.writable === false) {
+    const readOnlyPost = options.readIntent === true && method === "POST" && !override && READ_INTENT_ROUTES.test(route.split("?")[0]);
+    if (effective !== "GET" && effective !== "HEAD" && this.site.writable === false && !readOnlyPost) {
       throw new Error(
         `Site "${this.site.id}" is configured read-only (writable: false), so a ${override ? `request carrying _method=${override}` : `${effective} request`} was refused.`
       );
@@ -424,13 +438,15 @@ export class WordPressClient {
 
     let data: any = null;
     const contentType = res.headers.get("content-type") ?? "";
-    if (text) data = parseBody(text, contentType);
+    const parse: { [UNPARSED]?: boolean } = {};
+    if (text) data = parseBody(text, contentType, parse);
 
     if (!res.ok) {
       const code = typeof data === "object" && data ? data.code : undefined;
       const message =
         (typeof data === "object" && data && (data.message ?? data.error)) ||
-        (typeof data === "string" && data.trim().slice(0, 400)) ||
+        // An HTML error page is markup, inline CSS and script — the status text says more.
+        (typeof data === "string" && !/<(!doctype|html|head|body)\b/i.test(data) && data.trim().slice(0, 400)) ||
         res.statusText ||
         "Unknown error";
       let hint = hintForFailure(res.status, code);
@@ -459,7 +475,8 @@ export class WordPressClient {
       );
     }
 
-    if (typeof data === "string" && contentType.includes("json")) {
+    // Only when parsing failed: a route may legitimately answer with a JSON string.
+    if (parse[UNPARSED] && typeof data === "string" && contentType.includes("json")) {
       throw new WPError(
         "The site declared JSON but sent a body that does not parse as JSON.",
         res.status, "invalid_json", url, method, data.slice(0, 400),
@@ -483,6 +500,10 @@ export class WordPressClient {
   }
   post<T = any>(route: string, body?: unknown, query?: Record<string, unknown>) {
     return this.request<T>(route, { method: "POST", body, query });
+  }
+  /** A POST that only reads — see RequestOptions.readIntent. */
+  postRead<T = any>(route: string, body?: unknown) {
+    return this.request<T>(route, { method: "POST", body, readIntent: true });
   }
   del<T = any>(route: string, query?: Record<string, unknown>) {
     return this.request<T>(route, { method: "DELETE", query });
@@ -543,6 +564,20 @@ export class WordPressClient {
     );
   }
 
+  /**
+   * Just the namespace list. The full index carries every route's schema — often
+   * hundreds of KB on a plugin-heavy site — and 40-odd tools ask only "is the
+   * companion plugin there?", so that question gets the small answer.
+   */
+  async namespaces(): Promise<string[]> {
+    if (this.routeCache && Date.now() - this.routeCache.at < 60_000) return this.routeCache.namespaces;
+    if (this.namespaceCache && Date.now() - this.namespaceCache.at < 60_000) return this.namespaceCache.namespaces;
+    const res = await this.get<any>("/", { _fields: "namespaces" });
+    const namespaces: string[] = res.data?.namespaces ?? [];
+    this.namespaceCache = { at: Date.now(), namespaces };
+    return namespaces;
+  }
+
   /** The site's registered namespaces + routes; used to detect optional features. */
   async discovery(force = false) {
     if (!force && this.routeCache && Date.now() - this.routeCache.at < 60_000) return this.routeCache;
@@ -561,8 +596,7 @@ export class WordPressClient {
    */
   async hasHelperPlugin(): Promise<boolean> {
     try {
-      const d = await this.discovery();
-      return d.namespaces.includes(this.site.helperNamespace ?? "wpxmcp/v1");
+      return (await this.namespaces()).includes(this.site.helperNamespace ?? "wpxmcp/v1");
     } catch (error) {
       if (error instanceof WPError && error.status === 404) return false;
       throw error;

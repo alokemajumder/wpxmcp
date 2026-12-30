@@ -4,7 +4,7 @@ Tags: mcp, ai, rest-api, wp-cli, developer
 Requires at least: 6.0
 Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 2.1.3
+Stable tag: 2.1.4
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -79,6 +79,14 @@ Not accidentally. Theme edits go to a draft; publishing is a separate, explicitl
 Not accidentally. Settings writes and form submissions first return a preview and a confirmation token that must be sent back, the previous value is backed up, and the screens that install, delete or edit plugins and themes, create or delete users, export the site or run updates are refused.
 
 == Changelog ==
+
+= 2.1.4 =
+* Security: a profiling token issued with as_logged_in only ever authenticates a front-end page view. REST routes, wp-admin, PHP entry points and URLs carrying rest_route, _method, action or a nonce are refused, at issue and again when the token is presented.
+* Security: admin-token screen rules match one canonical, lowercased script path and the query as PHP decodes it, so `./plugins.php`, `plugins.php/x.php` and a percent-encoded `page=` no longer sidestep them. Core admin-ajax actions that install, update, delete or edit plugin and theme code, or add users, are refused on token requests.
+* Security: the plugin's own transients (`_transient_wpxmcp_*`) are protected options, and salts stored in the database are withheld from option reads.
+* Security: optimizer hints (`/*+ ... */`) are refused by `run_sql`; they could lift the statement time limit.
+* Security: admin and profiling tokens are consumed atomically, so two racing requests cannot share one.
+* Security: changing an active snippet's location deactivates it for review, the same as changing its code.
 
 = 2.1.3 =
 * Version aligned with the wpxmcp server (the 2.1.2 server release shipped these plugin changes under the plugin's 2.1.1 header; 2.1.3 corrects that and is the version to install).

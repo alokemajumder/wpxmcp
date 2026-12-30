@@ -233,6 +233,9 @@ function parseSiteCollection(parsed: any, source: string): { sites: SiteConfig[]
     list = parsed;
   } else if (Array.isArray(parsed?.sites)) {
     list = parsed.sites;
+  } else if (parsed && typeof parsed === "object" && typeof parsed.url === "string") {
+    // One bare site object — otherwise read as a map and reported as: Site "url" is missing a "url".
+    list = [parsed];
   } else if (parsed && typeof parsed === "object") {
     // Map form: { "blog": { url, username, ... } }
     list = Object.entries(parsed).map(([id, value]) => ({ id, ...(value as object) }));

@@ -7,11 +7,11 @@
     "url": "https://github.com/alokemajumder/wpxmcp",
     "source": "github"
   },
-  "version": "2.1.3",
+  "version": "2.1.4",
   "packages": [
     {
       "registryType": "mcpb",
-      "identifier": "https://github.com/alokemajumder/wpxmcp/releases/download/v2.1.3/wpxmcp-2.1.3.mcpb",
+      "identifier": "https://github.com/alokemajumder/wpxmcp/releases/download/v2.1.4/wpxmcp-2.1.4.mcpb",
       "fileSha256": "3417e484d147bfa01cdbca47d4050bcd3b3fe279a747e566f932caccbad0a581",
       "transport": {
         "type": "stdio"
