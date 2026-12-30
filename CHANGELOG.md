@@ -8,6 +8,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 An end-to-end audit: security and correctness fixes in the server and the companion plugin, a smaller tool list, and corrected descriptions and playbooks. The companion plugin changed, so update it together with the server.
 
+### Added
+
+- **A PyPI package.** `uvx wpxmcp` (or `pipx run wpxmcp`) runs the stdio server with nothing to clone: the server and its dependencies bundled into one file behind a small Python launcher. Node.js 22 or newer is still required. Built by `npm run pypi:build` and published by the `Publish to PyPI` workflow with Trusted Publishing.
+
 ### Security
 
 - **`profile_url` with `as_logged_in` could be turned into an authenticated write.** The profiling token was bound to a path and query but not to "a page": pointed at a REST route with `_method=POST`, it ran as the administrator with no nonce, on a read-only site, with no confirmation. `as_logged_in` now only profiles front-end pages; REST routes, wp-admin, PHP entry points and URLs carrying `rest_route`, `_method`, `action` or a nonce are refused by both the server and the plugin.

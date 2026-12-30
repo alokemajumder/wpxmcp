@@ -181,4 +181,4 @@ See [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md).
 
 ## Releasing
 
-Bump the version in `package.json`, `src/toolset.ts` and the plugin (header, `WPXMCP_VERSION`, `Stable tag`), update `CHANGELOG.md`, and publish a GitHub release tagged `v<version>`. The `Publish to MCP Registry` workflow then builds the `.mcpb` bundle, attaches it to the release and publishes `server.json` to the MCP Registry. `mcpb/manifest.json` and `server.json` take their version from `package.json` at build time.
+Bump the version in `package.json`, `src/toolset.ts` and the plugin (header, `WPXMCP_VERSION`, `Stable tag`), update `CHANGELOG.md`, and publish a GitHub release tagged `v<version>`. The `Publish to MCP Registry` workflow then builds the `.mcpb` bundle, attaches it to the release and publishes `server.json` to the MCP Registry. `mcpb/manifest.json` and `server.json` take their version from `package.json` at build time. The `Publish to PyPI` workflow builds the PyPI package (`npm run pypi:build`: the stdio server bundled into one file behind the Python launcher in `python/`) and publishes it with Trusted Publishing; `python/pyproject.toml` takes its version from `package.json` too.

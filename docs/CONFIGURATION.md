@@ -154,7 +154,7 @@ If `Settings → Permalinks` is set to Plain, REST is served from `?rest_route=`
 { "id": "prod", "url": "https://example.com", "username": "...", "appPassword": "...", "writable": false }
 ```
 
-Every write is refused at the server, before a request is made. Reads, audits and diagnostics still work — which makes this the right default while exploring an unfamiliar site.
+Every write is refused at the server, before a request is made. Reads, audits and diagnostics still work — including the ones that reach the companion plugin with a POST: read-only SQL, read-only WP-CLI commands, `profile_url` and viewing wp-admin screens with `admin_page` — which makes this the right default while exploring an unfamiliar site.
 
 ---
 

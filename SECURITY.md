@@ -115,8 +115,11 @@ The surfaces that carry the most risk, and where the guardrails below concentrat
 - **Rate-limited** to 20 outstanding tokens per user.
 - **Never cached.** Token-carrying responses set `DONOTCACHEPAGE` and no-cache headers.
 - **No lingering session.** An admin token authenticates that one request in memory: no `Set-Cookie` header reaches the caller, the token is removed from the request so WordPress does not echo it into forms or redirects, and the session created for the request is destroyed at shutdown. The session is derived from the user and a per-operation flow id, so the requests of one form submission share it (the form's nonce stays valid) while separate operations never do.
+- **A logged-in profile is a page view, nothing else.** With `as_logged_in` the request runs as the issuing administrator, so the token is honoured only for a front-end page: REST routes, wp-admin, PHP entry points other than `index.php`, and URLs carrying `rest_route`, `_method`, `action` or a nonce are refused when the token is issued and again when it is presented, and the server refuses them before asking. Without this, core's `_method` override would turn a GET into an authenticated write.
+- **Consumed atomically.** Only the request that actually removes a token from storage proceeds, so two racing requests cannot share one.
 - **Reports are private.** A profile report can be collected only by the user who requested it, and is deleted when read unless `keep` is passed.
 - **Viewing, not acting.** An admin token for a GET request cannot carry a nonce parameter — such a URL performs an action (activate, delete, trash) rather than showing a screen — and admin tokens cannot POST to network-admin screens.
+- **Screen rules match what will actually run.** The script path is reduced to one canonical, lowercased spelling (`./plugins.php`, `plugins.php/x.php` and doubled slashes are refused outright) and the query is matched as PHP decodes it, so an encoded `page=` cannot slip past. On `admin-ajax.php` and `admin-post.php`, which plugin forms need, the core actions that install, update, delete or edit plugin and theme code, or add users, are refused on token requests.
 - **Dangerous screens are refused by the plugin itself**, not only by the server: plugins, themes, users, import and export, updates and the snippet screen cannot be POSTed to with a token, a token works only under `/wp-admin/`, and a settings save made through one cannot change a protected option.
 - **Ordinary traffic is unaffected**: requests without the parameter pay one `isset()` check, and invalid tokens are ignored silently.
 
@@ -138,7 +141,7 @@ The surfaces that carry the most risk, and where the guardrails below concentrat
 
 ### Content defaults
 - `create_content` **defaults to draft**. Publishing is always explicit.
-- Sites can be marked `"writable": false`, refusing every write at the server. The flag must be a real boolean, so a string `"false"` cannot leave a site writable.
+- Sites can be marked `"writable": false`, refusing every write at the server. Four companion-plugin routes take their input as a POST but only read (a read-only SQL statement, a read-only WP-CLI command, and issuing a token to view a page); those alone are allowed on a read-only site, matched by route in the one place every request passes through. The flag must be a real boolean, so a string `"false"` cannot leave a site writable.
 - `rest_api` counts a `_method` override as the method WordPress will dispatch, so a disguised write needs a writable site and is audited.
 
 ### Auditing

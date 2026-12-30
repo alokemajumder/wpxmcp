@@ -30,3 +30,9 @@ npm-debug.log*
 coverage/
 .nyc_output/
 build/
+
+# PyPI package: generated bundle and copied licence
+python/src/wpxmcp/server.mjs
+python/LICENSE
+python/dist/
+__pycache__/

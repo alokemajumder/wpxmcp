@@ -70,9 +70,9 @@ For a single operator on Claude Desktop (or another `.mcpb`-capable client):
 
 The client stores the credential in its own secret store. This path manages one site.
 
-### Path C — Local stdio / npx (single or multi-site)
+### Path C — Local stdio (single or multi-site)
 
-For Claude Code and other JSON-configured clients running the server locally. Clone and build once (the package is not on npm — you run the built `dist/index.js`):
+For Claude Code and other JSON-configured clients running the server locally. The shortest route is the PyPI package, which needs only Node 22 or newer on `PATH`: use `uvx wpxmcp` as the command, with the same environment variables as below (`uvx wpxmcp --doctor` checks the setup). Or clone and build (the package is not on npm — you run the built `dist/index.js`):
 
 ```bash
 git clone https://github.com/alokemajumder/wpxmcp.git
@@ -128,7 +128,8 @@ For the Worker, confirm it is reachable and rejects an unauthenticated request (
 
 ## 5. Operate safely
 
-- **Start read-only.** Set `"writable": false` on a production site while you learn it; every write is refused at the server before any request is made. Flip it to `true` only when ready. ([Read-only production](CONFIGURATION.md#read-only-production).)
+- **Start read-only.** Set `"writable": false` on a production site while you learn it; every write is refused at the server before any request is made, while read-only SQL, read-only WP-CLI, profiling and viewing admin screens keep working. Flip it to `true` only when ready. ([Read-only production](CONFIGURATION.md#read-only-production).)
+- **Expose only what the deployment needs.** `WPX_TOOLS=content,taxonomy,media` (for example) hides every other tool group, which shrinks both what a model can do and the tool list every session pays for. ([Exposing fewer tools](CONFIGURATION.md#exposing-fewer-tools).)
 - **Confirmations hold.** Bulk edits, SQL, search-replace, plugin-settings writes and admin-form submissions preview first and require a single-use confirm token; permanent deletes and administrator grants require an explicit `confirm`. These are server-enforced and cannot be configured away.
 - **Rotate and revoke** the Application Password and the Worker token on a schedule and whenever an operator leaves. ([Rotating](WORDPRESS_AUTH.md#revoking-and-rotating), [Worker rotation](DEPLOY_CLOUDFLARE.md#rotating-and-revoking).)
 - **Audit trail.** Locally, actions are logged under `WPX_HOME` (`~/.wpxmcp`); set `WPX_AUDIT=off` to disable. On Workers, bind a KV namespace via `WPX_AUDIT` for a durable trail. ([Durable audit trail](DEPLOY_CLOUDFLARE.md#8-durable-audit-trail-optional).)

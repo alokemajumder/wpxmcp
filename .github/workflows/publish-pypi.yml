@@ -1,0 +1,95 @@
+name: Publish to PyPI
+
+# Builds the PyPI package (the stdio server bundled into one file, plus a small
+# Python launcher) and publishes it with PyPI Trusted Publishing. Authentication
+# is GitHub OIDC, so there is no API token to store or leak.
+#
+# One-time setup on PyPI: add a trusted publisher for this repository with
+# workflow `publish-pypi.yml` and environment `pypi`
+# (https://pypi.org/manage/account/publishing/).
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing release tag to publish, e.g. v2.1.4"
+        required: true
+
+permissions:
+  contents: read
+
+env:
+  UV_VERSION: "0.13.9"
+
+jobs:
+  # Runs npm (and therefore dependency code), so it holds no id-token: it only
+  # builds the files and hands them over as an artifact.
+  build:
+    runs-on: ubuntu-latest
+    env:
+      RELEASE_TAG: ${{ github.event.release.tag_name || inputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Build exactly the release being published, not the branch the
+          # workflow happens to run on.
+          ref: ${{ github.event.release.tag_name || inputs.tag }}
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+
+      - name: Check the tag matches package.json
+        run: |
+          set -euo pipefail
+          version="$(node -p "require('./package.json').version")"
+          if [ "v$version" != "$RELEASE_TAG" ]; then
+            echo "package.json is $version but the release tag is $RELEASE_TAG" >&2
+            exit 1
+          fi
+
+      - run: npm run build
+      - run: npm test
+      - run: pipx install "uv==$UV_VERSION"
+      - run: npm run pypi:build
+
+      - name: Smoke-test the wheel
+        run: |
+          set -euo pipefail
+          version="$(node -p "require('./package.json').version")"
+          got="$(uvx --from build/pypi/wpxmcp-"$version"-py3-none-any.whl wpxmcp --version)"
+          test "$got" = "$version"
+
+      - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
+        with:
+          name: pypi-dist
+          path: |
+            build/pypi/*.whl
+            build/pypi/*.tar.gz
+          if-no-files-found: error
+          retention-days: 1
+
+  # Holds the id-token, runs no project code: it uploads the already-built files.
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/project/wpxmcp/
+    permissions:
+      id-token: write   # OIDC authentication to PyPI
+      contents: read
+    steps:
+      - uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6.0.0
+        with:
+          name: pypi-dist
+          path: dist
+
+      - run: pipx install "uv==$UV_VERSION"
+
+      - name: Publish
+        run: uv publish --trusted-publishing always dist/*
