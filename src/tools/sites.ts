@@ -154,8 +154,8 @@ export function siteTools(ctx: ToolContext) {
           check: "Companion plugin",
           status: namespaces.includes(helperNs) ? "pass" : "warn",
           detail: namespaces.includes(helperNs)
-            ? `The wpxmcp helper plugin is active (${helperNs}), so SQL, WP-CLI emulation, theme drafts, page HTML and field registration are available.`
-            : `The wpxmcp helper plugin is not installed. Core REST tools all work; execute_sql_query, run_wp_cli, the draft theme tools, get_page_html and field registration need it. Install wp-plugin/wpxmcp-helper from this repo.`,
+            ? `The wpxmcp helper plugin is active (${helperNs}), so SQL, WP-CLI emulation, theme drafts, profiling, the error log and field registration are available.`
+            : `The wpxmcp helper plugin is not installed. Core REST tools all work; execute_sql_query, run_wp_cli, the draft theme tools, profile_url, tail_error_log and field registration need it. Install wp-plugin/wpxmcp-helper from this repo.`,
         });
 
         const abilityNs = namespaces.find((n) => n.startsWith("wp-abilities"));

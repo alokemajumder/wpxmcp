@@ -50,3 +50,30 @@ test("every tool's schema converts to JSON Schema and is served by tools/list", 
   assert.deepEqual(problems, []);
   await client.close();
 });
+
+test("WPX_TOOLS narrows the toolset but always keeps sites and skills", async () => {
+  const { buildInstructions, TOOL_GROUP_NAMES } = await import("../dist/toolset.js");
+  const names = (spec) => buildToolset(ctx, spec).map((t) => t.name);
+  const narrowed = names("content");
+  assert.ok(narrowed.length < tools.length);
+  for (const required of ["list_sites", "test_site", "load_skill", "get_content"]) assert.ok(narrowed.includes(required), required);
+  assert.ok(!narrowed.includes("run_sql"));
+  // Unset, empty, and whitespace all mean "everything".
+  assert.equal(names("").length, tools.length);
+  assert.equal(names("  ").length, tools.length);
+  // Case and spacing are forgiven; unknown names are ignored, not fatal.
+  const warn = console.warn; console.warn = () => {};
+  try { assert.deepEqual(names(" Content , nope "), narrowed); } finally { console.warn = warn; }
+  // The instructions name tools from most groups, so a filtered server says what is off.
+  assert.equal(buildInstructions(TOOL_GROUP_NAMES.join(",")), buildInstructions(""));
+  assert.match(buildInstructions("content"), /only these tool groups: sites, content, skills/);
+});
+
+test("tools/list carries no schema boilerplate", async () => {
+  const { pruneJsonSchema } = await import("../dist/lib/tooling.js");
+  const pruned = pruneJsonSchema({
+    $schema: "x", type: "object",
+    properties: { a: { type: "integer", minimum: -9007199254740991, maximum: 9007199254740991 }, b: { type: "integer", minimum: 1, maximum: 100 }, $schema: { type: "string" } },
+  });
+  assert.deepEqual(pruned, { type: "object", properties: { a: { type: "integer" }, b: { type: "integer", minimum: 1, maximum: 100 }, $schema: { type: "string" } } });
+});

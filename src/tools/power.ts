@@ -165,7 +165,7 @@ export function powerTools(ctx: ToolContext) {
           if (!check.valid) return ok({ ran: false, refused: true, reason: check.reason }, "The confirmation was not accepted, so nothing ran.");
         }
 
-        const res = await client.post<any>(`/${ns}/cli`, { command, format });
+        const res = await (verdict.write ? client.post<any>(`/${ns}/cli`, { command, format }) : client.postRead<any>(`/${ns}/cli`, { command, format }));
         audit({ site: client.site.id, tool: "run_wp_cli", action: command, outcome: "ok", detail: verdict.matched });
         return ok({
           ran: true, command, matched_allowlist_entry: verdict.matched,
@@ -226,7 +226,8 @@ export function powerTools(ctx: ToolContext) {
         }
 
         const limited = verdict.mutating ? { query: verdict.normalized, applied: false } : enforceRowLimit(verdict.normalized, max_rows);
-        const res = await client.post<any>(`/${ns}/sql`, { query: limited.query, readonly: !verdict.mutating, max_rows });
+        const sqlBody = { query: limited.query, readonly: !verdict.mutating, max_rows };
+        const res = await (verdict.mutating ? client.post<any>(`/${ns}/sql`, sqlBody) : client.postRead<any>(`/${ns}/sql`, sqlBody));
         audit({ site: client.site.id, tool: "execute_sql_query", action: verdict.mutating ? "mutation" : "select", outcome: "ok", detail: verdict.normalized.slice(0, 200) });
 
         return ok({
@@ -280,10 +281,12 @@ export function powerTools(ctx: ToolContext) {
           abilities: list.map((a: any) => ({
             name: a.name ?? a.id, label: a.label ?? a.title,
             description: String(a.description ?? "").slice(0, 300),
-            category: a.category, input_schema: a.input_schema ?? a.inputSchema,
+            category: a.category,
             annotations: a.meta?.annotations ?? a.annotations,
           })),
-        }, "Call one with run_ability. Check its input_schema first so the arguments match.");
+          // No input_schema per row: on a site with a hundred abilities that was most
+          // of the response, and only the one about to be run is ever needed.
+        }, "Call one with run_ability. Fetch its input_schema with get_ability_info first so the arguments match.");
       },
     }),
 

@@ -41,7 +41,7 @@ An accessibility review, a complaint from a user of assistive technology, or a c
 
 ## Verify
 
-- Re-run `check_accessibility` with the same URLs (for a draft theme, pass `preview_token` from `get_preview_url`); counts should drop, with none new.
+- Re-run `check_accessibility` with the same URLs (for a draft theme, pass `preview_token`, the `wpxmcp_preview` value in the `preview_url` from `get_preview_url`); counts should drop, with none new.
 - Block themes: `validate_theme_json` reports no contrast errors for the theme, user styles or variations.
 
 ## Report back

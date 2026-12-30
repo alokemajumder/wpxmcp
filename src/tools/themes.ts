@@ -302,7 +302,7 @@ export function themeTools(ctx: ToolContext) {
       description: "List the files in a theme (or theme draft) with sizes, so you can see the template structure before reading or editing anything.",
       schema: {
         site_id: siteIdSchema,
-        theme: z.string().optional().describe("Theme stylesheet or draft id. Defaults to the active theme."),
+        theme: z.string().optional().describe("Theme stylesheet or draft id. Defaults to the most recent draft if one exists, otherwise the active theme."),
         subdir: z.string().optional().describe("Restrict the listing to this subdirectory, e.g. \"template-parts\"."),
       },
       handler: async ({ site_id, theme, subdir }) => {
@@ -321,7 +321,7 @@ export function themeTools(ctx: ToolContext) {
       schema: {
         site_id: siteIdSchema,
         path: z.string().describe("Path relative to the theme root, e.g. \"functions.php\" or \"template-parts/hero.php\"."),
-        theme: z.string().optional().describe("Theme stylesheet or draft id. Defaults to the active theme."),
+        theme: z.string().optional().describe("Theme stylesheet or draft id. Defaults to the most recent draft if one exists, otherwise the active theme."),
         max_chars: z.number().int().min(1).optional().default(80000).describe("Truncate very large files at this many characters."),
       },
       handler: async ({ site_id, path, theme, max_chars }) => {

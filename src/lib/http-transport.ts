@@ -95,7 +95,9 @@ export async function handleMcpRequest(request: Request, options: HandleOptions)
     prebuilt = undefined;
     return server;
   };
-  const handler = createMcpHandler(factory, { onerror: options.onerror });
+  // Without this the SDK applies its own 4 MiB default after the cap above, which
+  // refused any base64 upload larger than ~3 MB with a bare 413.
+  const handler = createMcpHandler(factory, { onerror: options.onerror, maxRequestBodySize: MAX_BODY_BYTES });
   try {
     return withHeaders(await handler.fetch(request), headers);
   } catch (error) {

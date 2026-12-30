@@ -194,6 +194,7 @@ function fakeClient({ routes = {}, writable = true, helper = true } = {}) {
     assertWritable(action) { if (!writable) throw new Error(`Site "t" is configured read-only (writable: false), so "${action}" was refused.`); },
     get: handle("GET"),
     post: handle("POST"),
+    postRead: handle("POST"),
   };
 }
 const tool = (client, name) => pluginControlTools({ registry: { resolve: () => client } }).find((t) => t.name === name);

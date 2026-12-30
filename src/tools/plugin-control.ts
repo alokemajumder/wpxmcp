@@ -82,7 +82,9 @@ async function tokenisedRequest(
   body?: string,
   flow?: string
 ): Promise<TokenisedResponse> {
-  const issued = await client.post<any>(`/${ns}/admin/token`, flow ? { path: relPath, method, flow } : { path: relPath, method });
+  const tokenBody = flow ? { path: relPath, method, flow } : { path: relPath, method };
+  // Viewing a screen is a read, so it works on a read-only site; submitting one is not.
+  const issued = await (method === "GET" ? client.postRead<any>(`/${ns}/admin/token`, tokenBody) : client.post<any>(`/${ns}/admin/token`, tokenBody));
   const token = String(issued.data?.token ?? "");
   if (!/^[A-Za-z0-9]{32}$/.test(token)) {
     throw new Error("The companion plugin did not return an admin token. Update the wpxmcp helper plugin to a version with the admin surface.");

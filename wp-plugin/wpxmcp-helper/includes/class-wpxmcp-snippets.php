@@ -285,6 +285,13 @@ class WPXMCP_Snippets {
 
 		$location = $request->get_param( 'location' );
 		if ( null !== $location && in_array( $location, array( 'everywhere', 'frontend', 'admin', 'header', 'footer' ), true ) ) {
+			$previous = isset( $snippets[ $id ]['location'] ) ? $snippets[ $id ]['location'] : '';
+			if ( $location !== $previous && ! empty( $snippets[ $id ]['active'] ) ) {
+				// Where code runs is part of what a person approved: a snippet reviewed
+				// for wp-admin only must not start running for every visitor unreviewed.
+				$snippets[ $id ]['active'] = false;
+				$deactivated               = true;
+			}
 			$snippets[ $id ]['location'] = $location;
 		}
 

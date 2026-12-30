@@ -48,7 +48,7 @@ The site loads, but results are not what was expected. Error pages, white screen
 | --- | --- |
 | Bad content edit | `list_revisions` with `id` → `restore_revision` with `id` and `revision_id` |
 | Trashed content | `update_content` with `id` and `status: "draft"` |
-| Bad theme publish | `activate_theme` with `stylesheet: "{previous}"` and `confirm: true` |
+| Bad theme publish | `activate_theme` with `stylesheet: "{backup}"` (the `backup` name `publish_draft_theme` returned) and `confirm: true` |
 | Bad plugin settings change (made with `update_plugin_settings`) | `restore_plugin_settings` with `option` |
 | Bad global styles change | global-styles revisions via `rest_api` with `route: "/wp/v2/global-styles/{id}/revisions"` |
 | Bad bulk update, search-replace, SQL, meta write | No automatic undo; restore from backup (`backup_status`) or reverse by hand |

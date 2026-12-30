@@ -19,7 +19,7 @@ keywords: performance, slow, slow site, slow page, slow homepage, slowing, speed
 
 ## Procedure
 
-1. `profile_url` with `url: "/"`, then one post, one page and one archive. If the result says `profiled: false` with state `unused`, a page cache answered: that page is fast for visitors; profile a URL that is not cached, or ask whether the complaint is about logged-in users.
+1. `profile_url` with `url: "/"`, then one post, one page and one archive. If the result says `profiled: false` and its `problem` says the token was not used, a page cache answered: that page is fast for visitors; profile a URL that is not cached, or ask whether the complaint is about logged-in users.
 2. Read `headline_findings` first, then the section it names.
 3. `timing.ttfb_ms` far above `timing.server_ms` means network, TLS or a proxy, not WordPress.
 4. `queries.by_component` and each slow query's `component` (`core`, `plugin:{slug}`, `theme:{slug}`) name the owner; duplicate groups with high counts are N+1 loops, and their `callers` name the function.
@@ -46,7 +46,7 @@ Name the slow component with evidence (counts, ms, caller), the recommended fix 
 | `wp-cron.php` in http | WP-Cron spawning on page load | Normal; busy sites set `DISABLE_WP_CRON` plus a system cron |
 | High `server_ms`, few queries | Builders, heavy `the_content` filters, huge menus | `sections: ["hooks"]` |
 | PHP warnings/deprecations | Outdated plugin/theme code | Update; each costs time when logging is on |
-| `object_cache.persistent: false`, many queries | No Redis/Memcached | Recommend one where the host offers it |
+| `memory.object_cache.persistent: false`, many queries | No Redis/Memcached | Recommend one where the host offers it |
 | Status 301/302 | Only the redirect was profiled | Profile the `redirect_to` destination |
 
 Limits: bootstrap work before plugins load is only totaled (`not_profiled_before_plugins_loaded`); with `SAVEQUERIES` forced false, queries are counted but not timed; asset sizes are uncompressed local file sizes.

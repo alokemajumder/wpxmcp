@@ -4,6 +4,39 @@ All notable changes to this project are documented here.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.1.4] — 2026-12-30
+
+An end-to-end audit: security and correctness fixes in the server and the companion plugin, a smaller tool list, and corrected descriptions and playbooks. The companion plugin changed, so update it together with the server.
+
+### Security
+
+- **`profile_url` with `as_logged_in` could be turned into an authenticated write.** The profiling token was bound to a path and query but not to "a page": pointed at a REST route with `_method=POST`, it ran as the administrator with no nonce, on a read-only site, with no confirmation. `as_logged_in` now only profiles front-end pages; REST routes, wp-admin, PHP entry points and URLs carrying `rest_route`, `_method`, `action` or a nonce are refused by both the server and the plugin.
+- **The SQL guard missed executable comments under `NO_BACKSLASH_ESCAPES`.** `select '\' /*! , load_file(…) */ -- '` was inspected as a string under one escape mode and executed as code under the other. A comment now counts if either reading finds one. Optimizer hints (`/*+ MAX_EXECUTION_TIME(0) */`), which could lift the statement time limit, are refused by the plugin.
+- **A confirm token could be spent more than once in parallel** when the shared KV store was bound, because the check and the mark were separated by an await.
+- **Admin-token screen rules could be sidestepped** with `./plugins.php`, `plugins.php/x.php`, `Plugins.php` or a percent-encoded `page=`. Paths are canonicalised and the query is matched as PHP decodes it. Core `admin-ajax.php` actions that install, update, delete or edit plugin and theme code, or add users, are refused on token requests.
+- **The plugin's own transients were writable as options** (`_transient_wpxmcp_sr_*`, `_transient_wpxmcp_admin_tok_*`), which could forge a search-replace dry run or an admin token. They are protected, and salts stored in the database are no longer readable through the option tools.
+- **`rest_api` let a plugin batch delete through unconfirmed** (`POST /wc/v3/products/batch {"delete":[…]}`).
+- Admin and profiling tokens are consumed atomically; changing an active snippet's `location` deactivates it for re-review; SSRF checks cover IPv4-compatible, NAT64 and 6to4 IPv6 forms.
+
+### Fixed
+
+- **Base64 uploads over 4 MiB were refused on the Worker.** The SDK's default body cap applied after the server's own 32 MB one.
+- **Read tools failed on `writable: false` sites.** A read-only SQL query, a read-only WP-CLI command, `profile_url`, `get_template_for_url` and `admin_page` all POST to the plugin and were refused as writes. They now work on a read-only site; every actual write is still refused.
+- **`find_content_by_url` could resolve to the wrong item.** For `/company/about-us/`, a post with the slug `about-us` was accepted as a single hit and could then be edited. A published single hit must now match the requested path. A site-relative URL (`/about-us/`) no longer resolves to "site root".
+- A route that answers with a JSON string is no longer reported as `invalid_json`; `site_id: ""` means the default site; a single site object in `WPX_SITES` is accepted; `stripHtml` no longer leaks script and style bodies after a character such as "İ"; durable audit entries with non-ASCII text are no longer dropped; `security_audit` no longer reads `5.2.1-free` as a pre-release of `5.2.1`; `check_links` identifies trashed targets.
+
+### Changed
+
+- **`tools/list` is 12% smaller** (198 KB to 174 KB): the `$schema` URL, the ±MAX_SAFE_INTEGER bounds Zod adds to every integer, the duplicated `annotations.title` and a long `site_id` description are gone. Nothing a model reads to choose or call a tool was removed.
+- **The Worker builds its toolset and site registry once per isolate** instead of on every request, and the client's 60-second caches now survive between requests. Detecting the companion plugin fetches the namespace list instead of the whole REST index.
+- `WPX_TOOLS` is documented (see CONFIGURATION.md). The `skills` group is now always on, and a filtered server says which groups are off.
+- `discover_rest_routes` with no filter returns namespaces and route counts instead of up to 400 routes; `discover_abilities` no longer repeats every input schema. Error reports no longer repeat the code and message or dump an HTML error page.
+- The Node audit log is read from its tail instead of whole.
+
+### Documentation
+
+- Corrected tool descriptions and playbooks that said something the code does not do: saved skills cannot shadow bundled ones, `get_page_html` does not need the plugin, theme tools default to the most recent draft, theme rollback targets the returned `backup`, administrator grants need `confirm: true`.
+
 ## [2.1.3] — 2026-12-25
 
 A production-packaging release: the companion plugin version is aligned with the server, an installable plugin zip is produced and attached to each release, and a production deployment runbook is added. No server tool behaviour changes from 2.1.2.

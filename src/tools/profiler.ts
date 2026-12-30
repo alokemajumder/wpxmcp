@@ -278,7 +278,19 @@ export async function runProfile(
   target.searchParams.delete("wpxmcp_profile");
   const shown = target.toString();
 
-  const issued = await client.post<any>(`/${ns}/profile/token`, {
+  // Fetching as the administrator is only ever a page view. A REST route with
+  // `_method`, admin-ajax or a nonce-carrying link would be an authenticated write
+  // that skips read-only mode and every confirmation; the plugin refuses these too.
+  if (opts.asLoggedIn) {
+    const path = decodeURIComponent(target.pathname).toLowerCase();
+    const acting = ["rest_route", "_method", "_wpnonce", "action", "doing_wp_cron"];
+    const params = [...target.searchParams.keys()].map((k) => k.toLowerCase().replace(/[ .]/g, "_"));
+    if (/\/wp-(admin|json)(\/|$)/.test(path) || (/\.php(\/|$)/.test(path) && !/(^|\/)index\.php$/.test(path)) || params.some((k) => acting.includes(k))) {
+      throw new Error(`${tool} with as_logged_in only profiles front-end pages. REST routes, wp-admin, admin-ajax and URLs carrying rest_route, _method, action or a nonce are refused, because fetching them as an administrator could change the site. Profile it anonymously, or pass a page URL.`);
+    }
+  }
+
+  const issued = await client.postRead<any>(`/${ns}/profile/token`, {
     url: shown,
     sections: opts.sections,
     as_logged_in: opts.asLoggedIn,
@@ -292,7 +304,7 @@ export async function runProfile(
   const timing = await fetchProfiled(client, tokenised);
 
   const { report, state } = await collectReport(client, ns, token);
-  if (report?.error === "path_mismatch") return { url: shown, timing, problem: report.message };
+  if (report?.error === "path_mismatch" || report?.error === "not_a_page") return { url: shown, timing, problem: report.message };
   if (report?.error) return { url: shown, timing, problem: `The profiler failed inside WordPress: ${report.message ?? report.error}` };
   if (!report) {
     const problem = state === "unused"

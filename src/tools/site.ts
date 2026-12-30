@@ -93,6 +93,14 @@ export function restPolicy(method: string, route: string, body: unknown, helperN
     return { refuse: `Writes to the companion plugin's routes (${helper}/…) are not available through rest_api, because each has a dedicated tool that adds the preview, confirmation and protected-option checks a raw call would skip. Use that tool instead — execute_sql_query, run_wp_cli, set_option, set_content_meta, write_theme_file, code_snippet, update_plugin_settings, submit_admin_form and so on.` };
   }
 
+  // Plugin batch endpoints (WooCommerce: POST /wc/v3/products/batch {"delete":[…]})
+  // delete without a DELETE verb, so the verb alone says nothing.
+  if (/\/batch$/.test(path)) {
+    const doomed = (body as any)?.delete;
+    const count = Array.isArray(doomed) ? doomed.length : doomed && typeof doomed === "object" ? Object.keys(doomed).length : 0;
+    if (count > 0) return { confirm: `deletes ${count} item(s) through a batch endpoint` };
+  }
+
   if (path.startsWith("/batch/")) {
     const raw = (body as any)?.requests;
     // PHP's json_decode turns {"0":{…}} into a list WordPress accepts, so an
@@ -623,7 +631,7 @@ export function siteConfigTools(ctx: ToolContext) {
       title: "Discover REST routes",
       readOnly: true,
       description:
-        "List the REST namespaces and routes the site actually registers, including those added by plugins. Use this before rest_api so you call routes that exist — WordPress route shapes vary between plugin versions and guessing wastes calls.",
+        "List the REST namespaces and routes the site actually registers, including those added by plugins. Use this before rest_api so you call routes that exist — WordPress route shapes vary between plugin versions and guessing wastes calls. With no filter it returns the namespaces and how many routes each has; pass `namespace` or `search` for the routes.",
       schema: {
         site_id: siteIdSchema,
         namespace: z.string().optional().describe("Show routes under one namespace only, e.g. \"wc/v3\"."),
@@ -633,6 +641,17 @@ export function siteConfigTools(ctx: ToolContext) {
         const client = site(site_id);
         const res = await client.get<any>(namespace ? `/${namespace}` : "/");
         const routes = Object.entries<any>(res.data?.routes ?? {});
+        if (!namespace && !search) {
+          // The whole index is hundreds of routes on a plugin-heavy site — tens of
+          // thousands of tokens nobody asked for. Unfiltered, answer with the map.
+          const counts = new Map<string, number>();
+          for (const [, def] of routes) counts.set(def?.namespace || "(root)", (counts.get(def?.namespace || "(root)") ?? 0) + 1);
+          return ok({
+            site: client.site.id,
+            route_count: routes.length,
+            namespaces: [...counts].map(([name, count]) => ({ namespace: name, routes: count })),
+          }, "Pass `namespace` (e.g. \"wc/v3\") or `search` to list the routes themselves, with their methods and argument names.");
+        }
         const filtered = routes
           .filter(([path]) => !search || path.toLowerCase().includes(search.toLowerCase()))
           .map(([path, def]) => ({

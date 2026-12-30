@@ -2,6 +2,7 @@ import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/server";
 import type { SiteRegistry } from "./registry.js";
 import { WPError } from "./errors.js";
+import { asciiLower } from "./html-scan.js";
 
 export interface ToolContext {
   registry: SiteRegistry;
@@ -18,10 +19,10 @@ export const siteIdSchema = z
   .string()
   .optional()
   .describe(
-    // Kept short on purpose: this string is embedded in ~157 tool schemas, so every
+    // Kept short on purpose: this string is embedded in ~140 tool schemas, so every
     // extra character is paid once per tool in the tools/list payload. list_sites
     // carries the full explanation of ids and the default.
-    "Which configured site to act on; omit to use the only or default site. See list_sites for ids."
+    "Site id from list_sites; omit for the default site."
   );
 
 export function ok(payload: unknown, note?: string): CallToolResult {
@@ -87,6 +88,57 @@ export function defineTool<S extends z.ZodRawShape>(spec: ToolSpec<S>): ToolSpec
   return spec;
 }
 
+const SAFE_INT = Number.MAX_SAFE_INTEGER;
+
+/**
+ * Strips what Zod's JSON Schema output adds that no model needs: the `$schema` URL
+ * (the protocol already defaults to 2020-12) and the ±MAX_SAFE_INTEGER bounds it
+ * puts on every `z.number().int()`. Together they were ~13 KB of a tools/list
+ * response that every session pays for. Real bounds (`minimum: 1`, `maximum: 100`)
+ * are kept. Mutates and returns its argument.
+ */
+export function pruneJsonSchema<T>(node: T, root = true): T {
+  if (Array.isArray(node)) {
+    for (const item of node) pruneJsonSchema(item, false);
+  } else if (node && typeof node === "object") {
+    const obj = node as Record<string, unknown>;
+    if (root) delete obj.$schema;
+    if (obj.maximum === SAFE_INT) delete obj.maximum;
+    if (obj.minimum === -SAFE_INT) delete obj.minimum;
+    for (const value of Object.values(obj)) pruneJsonSchema(value, false);
+  }
+  return node;
+}
+
+/**
+ * The tool's input schema, validating exactly as before but describing itself to
+ * tools/list through pruneJsonSchema. The conversion is memoised per shape, so a
+ * Worker that builds a server per request does not re-convert 150 schemas each time.
+ */
+const leanCache = new WeakMap<object, unknown>();
+function leanInputSchema(shape: z.ZodRawShape) {
+  const schema = z.object(shape);
+  const std = (schema as any)["~standard"];
+  if (!std?.jsonSchema?.input) return schema;
+  const lean = {
+    ...std,
+    jsonSchema: {
+      ...std.jsonSchema,
+      input: (options: unknown) => {
+        let json = leanCache.get(shape);
+        if (!json) {
+          json = pruneJsonSchema(structuredClone(std.jsonSchema.input(options)));
+          leanCache.set(shape, json);
+        }
+        return json;
+      },
+    },
+  };
+  return new Proxy(schema, {
+    get: (target, key) => (key === "~standard" ? lean : Reflect.get(target, key, target)),
+  });
+}
+
 export function registerTools(server: McpServer, tools: Array<ToolSpec<any>>) {
   for (const tool of tools) {
     server.registerTool(
@@ -94,9 +146,10 @@ export function registerTools(server: McpServer, tools: Array<ToolSpec<any>>) {
       {
         title: tool.title,
         description: tool.description,
-        inputSchema: z.object(tool.schema),
+        inputSchema: leanInputSchema(tool.schema),
+        // No annotations.title: the top-level title above takes precedence, so it
+        // was the same string sent twice for every tool.
         annotations: {
-          title: tool.title,
           readOnlyHint: tool.readOnly ?? false,
           destructiveHint: tool.readOnly ? false : tool.destructive ?? true,
           idempotentHint: tool.idempotent ?? false,
@@ -128,7 +181,9 @@ export function stripHtml(html: string): string {
   // tool argument could carry — a denial-of-service. Here each index only moves
   // forward, so the work is linear in the length of the input.
   const n = html.length;
-  const lower = html.toLowerCase();
+  // ASCII-only lowering: toLowerCase() turns "İ" into two code units, which shifts
+  // every later index and let <script>/<style> bodies through on Turkish text.
+  const lower = asciiLower(html);
   const out: string[] = [];
   let i = 0;
   let runStart = 0;

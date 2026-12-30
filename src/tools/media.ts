@@ -83,6 +83,17 @@ export function isPrivateAddress(address: string): boolean {
   }
   if (ip.includes(":")) {
     if (/^[0:]*$/.test(ip) || /^[0:]*:0*1$/.test(ip)) return true; // :: and ::1
+    // IPv6 forms that carry an IPv4 destination: IPv4-compatible (::7f00:1, which is
+    // what http://[::127.0.0.1]/ normalises to), NAT64 (64:ff9b::/96) and 6to4
+    // (2002::/16). Judge them by the address they actually reach.
+    const embedded = /^(?:::|64:ff9b::)([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(ip) ?? /^2002:([0-9a-f]{1,4}):([0-9a-f]{1,4})(?::|$)/.exec(ip);
+    if (embedded) {
+      const hi = parseInt(embedded[1], 16);
+      const lo = parseInt(embedded[2], 16);
+      return isPrivateAddress(`${hi >> 8}.${hi & 255}.${lo >> 8}.${lo & 255}`);
+    }
+    const nat64Dotted = /^64:ff9b::(\d+\.\d+\.\d+\.\d+)$/.exec(ip);
+    if (nat64Dotted) return isPrivateAddress(nat64Dotted[1]);
     const first = parseInt(ip.split(":")[0] || "0", 16);
     return (first & 0xfe00) === 0xfc00 || // unique local fc00::/7
       (first & 0xffc0) === 0xfe80 || // link-local fe80::/10

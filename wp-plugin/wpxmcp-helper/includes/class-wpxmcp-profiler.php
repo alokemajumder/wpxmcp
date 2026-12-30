@@ -215,6 +215,15 @@ class WPXMCP_Profiler {
 			return new WP_Error( 'wpxmcp_bad_sections', 'No valid sections. Use: ' . implode( ', ', self::SECTIONS ) . '.', array( 'status' => 400 ) );
 		}
 
+		$as_logged_in = (bool) rest_sanitize_boolean( $request->get_param( 'as_logged_in' ) );
+		if ( $as_logged_in && ! $this->is_front_end_page( $path, isset( $parts['query'] ) ? $parts['query'] : '' ) ) {
+			return new WP_Error(
+				'wpxmcp_profile_not_a_page',
+				'as_logged_in only profiles front-end pages. REST routes, wp-admin, admin-ajax and URLs carrying rest_route, _method, action or a nonce are refused, because fetching them as an administrator could change the site. Profile it anonymously, or pass a page URL.',
+				array( 'status' => 400 )
+			);
+		}
+
 		$user_id = get_current_user_id();
 
 		// Rate limit: prune the user's index of tokens that were used or expired, then count.
@@ -244,7 +253,7 @@ class WPXMCP_Profiler {
 			'path'         => $this->normalise_path( $path ),
 			'query'        => $this->normalise_query( isset( $parts['query'] ) ? $parts['query'] : '' ),
 			'created'      => $now,
-			'as_logged_in' => (bool) rest_sanitize_boolean( $request->get_param( 'as_logged_in' ) ),
+			'as_logged_in' => $as_logged_in,
 		), self::TOKEN_TTL );
 
 		$index[ $hash ] = $now + self::TOKEN_TTL;
@@ -299,6 +308,44 @@ class WPXMCP_Profiler {
 	/* --------------------------------------------------------------------- */
 
 	/**
+	 * Whether a URL is an ordinary front-end page view: not the REST API, not
+	 * wp-admin, not a PHP entry point other than index.php, and carrying nothing
+	 * that asks WordPress to act (a method override, an action, a nonce).
+	 *
+	 * @param string $path  URL path.
+	 * @param string $query Raw query string.
+	 * @param bool   $live  Also inspect the request actually being served.
+	 * @return bool
+	 */
+	private function is_front_end_page( $path, $query, $live = false ) {
+		$path = strtolower( rawurldecode( (string) $path ) );
+		$rest = '/' . strtolower( trim( rest_get_url_prefix(), '/' ) );
+		if ( false !== strpos( $path, '/wp-admin' ) || false !== strpos( $path . '/', $rest . '/' ) ) {
+			return false;
+		}
+		if ( preg_match( '/\.php(\/|$)/', $path ) && ! preg_match( '#(^|/)index\.php$#', $path ) ) {
+			return false;
+		}
+		$acting = array( 'rest_route', '_method', '_wpnonce', 'action', 'doing_wp_cron' );
+		$args   = array();
+		parse_str( (string) $query, $args );
+		$keys = array_keys( $args );
+		if ( $live ) {
+			// phpcs:ignore WordPress.Security.NonceVerification.Recommended
+			$keys = array_merge( $keys, array_keys( $_GET ) );
+			if ( ! empty( $_SERVER['HTTP_X_HTTP_METHOD_OVERRIDE'] ) || ( defined( 'REST_REQUEST' ) && REST_REQUEST ) || wp_doing_ajax() || is_admin() ) {
+				return false;
+			}
+		}
+		foreach ( $keys as $key ) {
+			if ( in_array( strtolower( (string) $key ), $acting, true ) ) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	/**
 	 * Validate and consume a token, then enable collectors for this request only.
 	 *
 	 * Invalid, expired, reused or mis-bound tokens are ignored silently: the
@@ -316,8 +363,11 @@ class WPXMCP_Profiler {
 		if ( ! is_array( $req ) || empty( $req['user_id'] ) || empty( $req['sections'] ) ) {
 			return;
 		}
-		// Single use: gone before anything else happens.
-		delete_transient( $key );
+		// Single use: gone before anything else happens — and only the request that
+		// actually removed it proceeds, so two racing requests cannot share a token.
+		if ( ! delete_transient( $key ) ) {
+			return;
+		}
 
 		$request_uri   = isset( $_SERVER['REQUEST_URI'] ) ? (string) wp_unslash( $_SERVER['REQUEST_URI'] ) : '/'; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
 		$request_path  = (string) wp_parse_url( $request_uri, PHP_URL_PATH );
@@ -344,6 +394,20 @@ class WPXMCP_Profiler {
 		// PUT or DELETE into an authenticated request.
 		$request_method = isset( $_SERVER['REQUEST_METHOD'] ) ? strtoupper( (string) $_SERVER['REQUEST_METHOD'] ) : 'GET'; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
 		if ( 'GET' !== $request_method && 'HEAD' !== $request_method ) {
+			return;
+		}
+
+		// A token that acts as the administrator is only ever a page view. Checked
+		// here against the request as it actually arrived, not as it was described
+		// when the token was issued: core REST honours `_method` on a GET and skips
+		// the cookie nonce when no cookie authenticated the request, so without this
+		// a token was an authenticated write to any REST route.
+		if ( ! empty( $req['as_logged_in'] ) && ! $this->is_front_end_page( $request_path, $request_query, true ) ) {
+			$this->store( $hash, array(
+				'user_id' => (int) $req['user_id'],
+				'error'   => 'not_a_page',
+				'message' => 'as_logged_in only profiles front-end pages, so nothing was profiled and the request was not authenticated.',
+			) );
 			return;
 		}
 

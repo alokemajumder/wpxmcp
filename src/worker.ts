@@ -11,7 +11,7 @@ import { SiteRegistry } from "./lib/registry.js";
 import { loadConfig } from "./lib/config.js";
 import type { ToolContext } from "./lib/tooling.js";
 import { createWpxServer } from "./lib/server.js";
-import { VERSION } from "./toolset.js";
+import { buildToolset, VERSION } from "./toolset.js";
 
 export interface Env {
   /** JSON array or object of site definitions. The usual way to configure several sites. */
@@ -39,9 +39,35 @@ export interface Env {
 const memoryAudit = createMemoryAudit(500);
 
 /** KV metadata holds 1024 bytes, enough for an audit entry, so a listing needs no further reads. */
-function auditMetadata(entry: AuditEntry): AuditEntry {
-  if (JSON.stringify(entry).length <= 900) return entry;
-  return { ...entry, detail: entry.detail ? `${entry.detail.slice(0, 200)}…` : undefined, target: typeof entry.target === "string" ? entry.target.slice(0, 200) : entry.target };
+function auditMetadata(entry: AuditEntry): AuditEntry | undefined {
+  // The limit is in bytes, and a title or error message in Japanese or Hindi is
+  // three bytes a character — measuring .length let those entries be rejected.
+  const bytes = (value: unknown) => new TextEncoder().encode(JSON.stringify(value)).byteLength;
+  if (bytes(entry) <= 900) return entry;
+  for (const keep of [200, 60, 0]) {
+    const cut = (v: unknown) => (typeof v === "string" && v.length > keep ? `${v.slice(0, keep)}…` : v);
+    const smaller = { ...entry, detail: cut(entry.detail) as string | undefined, target: cut(entry.target) as AuditEntry["target"] };
+    if (bytes(smaller) <= 900) return smaller;
+  }
+  return undefined;
+}
+
+/**
+ * The registry and toolset, built once per isolate. Building 150 tool specs and their
+ * schemas per request cost several ms of the 10 ms the free plan allows, and a fresh
+ * registry per request threw away the client's 60-second route/type caches, so every
+ * companion-plugin call re-fetched the site's whole REST index. Keyed on the string
+ * configuration, so a changed secret (which arrives as a new deployment) rebuilds it.
+ */
+let built: { key: string; ctx: ToolContext; tools: ReturnType<typeof buildToolset> } | undefined;
+function toolContext(env: Env) {
+  const strings = env as unknown as Record<string, unknown>;
+  const key = JSON.stringify(Object.keys(strings).sort().map((k) => (typeof strings[k] === "string" ? [k, strings[k]] : [k])));
+  if (!built || built.key !== key) {
+    const ctx: ToolContext = { registry: new SiteRegistry(loadConfig(env as unknown as Record<string, string | undefined>)) };
+    built = { key, ctx, tools: buildToolset(ctx) };
+  }
+  return built;
 }
 
 // The platform is a module global and everything on it is isolate-stable, so it is
@@ -252,10 +278,10 @@ export default {
       handleMcpRequest(request, {
         headers: cors,
         onerror: (error) => console.error(`wpxmcp: ${error.message}`),
+        // Throws on a configuration error, which handleMcpRequest reports per request.
         createServer: () => {
-          const registry = new SiteRegistry(loadConfig(env as unknown as Record<string, string | undefined>));
-          const toolCtx: ToolContext = { registry };
-          return createWpxServer(toolCtx);
+          const { ctx: toolCtx, tools } = toolContext(env);
+          return createWpxServer(toolCtx, tools);
         },
       })
     );

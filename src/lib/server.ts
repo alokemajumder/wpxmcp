@@ -1,6 +1,6 @@
 import { McpServer } from "@modelcontextprotocol/server";
 import { registerTools, type ToolContext, type ToolSpec } from "./tooling.js";
-import { buildToolset, VERSION, INSTRUCTIONS } from "../toolset.js";
+import { buildToolset, buildInstructions, VERSION } from "../toolset.js";
 
 /**
  * One server definition for both entry points. The tool list never varies per
@@ -12,7 +12,7 @@ export function createWpxServer(ctx: ToolContext, tools: Array<ToolSpec<any>> = 
     { name: "wpxmcp", version: VERSION },
     {
       capabilities: { tools: {} },
-      instructions: INSTRUCTIONS,
+      instructions: buildInstructions(),
       cacheHints: { "tools/list": { ttlMs: 60 * 60 * 1000, cacheScope: "private" } },
     }
   );

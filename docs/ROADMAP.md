@@ -13,7 +13,7 @@ by `area:`, `effort:` and `priority:`. New contributors: start with the
 
 | # | Item | Effort | Priority | Companion plugin | New credentials |
 | --- | --- | --- | --- | --- | --- |
-| [#35](https://github.com/alokemajumder/wpxmcp/issues/35) | Tiered toolset (`WPX_TOOLS` profiles) | Small | High | No | No |
+| [#35](https://github.com/alokemajumder/wpxmcp/issues/35) | Tiered toolset (`WPX_TOOLS` profiles) — group allowlist shipped, profiles open | Small | High | No | No |
 | [#36](https://github.com/alokemajumder/wpxmcp/issues/36) | On-demand backup trigger + rollback | Medium | High | Yes | No |
 | [#37](https://github.com/alokemajumder/wpxmcp/issues/37) | First-class WooCommerce tools | Medium | Medium | No | Optional |
 | [#38](https://github.com/alokemajumder/wpxmcp/issues/38) | Read-only analytics (GA4 / GSC / Site Kit) | Med–Large | Medium | No (Site Kit) | Optional |
@@ -37,11 +37,12 @@ Suggested order: **#35 → #36 → #37 → #38**, with **#39** and **#40** as tr
 ---
 
 ## 1. Tiered toolset — `WPX_TOOLS` profiles · [#35](https://github.com/alokemajumder/wpxmcp/issues/35)
-Expose only the tool groups you need instead of all 150, cutting system-prompt token cost.
-`WPX_TOOLS` / `WPX_TOOLS_EXCLUDE` in `src/lib/config.ts`, filtered in `src/toolset.ts`;
-profiles like `content, seo, media, themes, ops, dev, fleet, woo, analytics`, plus a
-`readonly` meta-profile. `list_sites`, `test_site`, `load_skill`, `discover_*` always on.
-Pure server-side, no companion changes. **Good first issue.**
+**Partly shipped.** `WPX_TOOLS` already takes a comma-separated allowlist of tool groups
+(see [CONFIGURATION.md](CONFIGURATION.md#exposing-fewer-tools)); `sites` and `skills` are
+always on, and the server instructions say which groups are off. Still open: named
+profiles that cut across groups (`seo`, `fleet`, `readonly`), a `WPX_TOOLS_EXCLUDE`
+denylist, and keeping `discover_*` on regardless. Pure server-side, in `src/toolset.ts`.
+**Good first issue.**
 
 ## 2. On-demand backup + rollback · [#36](https://github.com/alokemajumder/wpxmcp/issues/36)
 A restore point before destructive work. Adapter over installed backup plugins

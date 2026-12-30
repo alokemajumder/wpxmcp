@@ -18,6 +18,7 @@ function fakeClient({ helper = true, results = [], tokenResponse } = {}) {
       calls.push({ method: "POST", route, body });
       return { data: tokenResponse ?? { token: TOKEN } };
     },
+    async postRead(route, body) { return this.post(route, body); },
     async get(route, query) {
       calls.push({ method: "GET", route, query });
       return { data: results.length ? results.shift() : { ready: false, state: "none" } };
