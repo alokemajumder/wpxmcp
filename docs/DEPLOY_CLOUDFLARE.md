@@ -170,6 +170,7 @@ Per-user OAuth is not built in.
 ### Request limits
 
 - **Body size:** a request over **32 MiB** is refused with `413` before any work is done — by its declared `Content-Length`, and by counting the bytes when none is declared. Tool arguments are small; the largest legitimate body is a `create_media` upload sent as `base64_data`. For large files, pass `url` instead.
+- **Tool list:** set the plain variable `WPX_TOOLS` (for example `content,taxonomy,media`) to expose only some tool groups. The toolset is built once per isolate, not per request. See [Exposing fewer tools](CONFIGURATION.md#exposing-fewer-tools).
 - **GET `/mcp`** returns `405` — a stateless server holds no server-initiated stream open.
 - **Configuration errors** (a malformed `WPX_SITES`, say) come back as HTTP 500 with a JSON-RPC error whose message names the problem (`Server configuration error: …`), rather than an unexplained failure.
 

@@ -33,7 +33,8 @@
     "audit:worker": "node audit/worker.mjs",
     "docs:tools": "node scripts/gen-tools-doc.mjs",
     "mcpb:build": "node scripts/build-mcpb.mjs",
-    "plugin:zip": "node scripts/build-plugin-zip.mjs"
+    "plugin:zip": "node scripts/build-plugin-zip.mjs",
+    "pypi:build": "node scripts/build-pypi.mjs"
   },
   "keywords": [
     "mcp",
@@ -52,6 +53,7 @@
     "@cloudflare/workers-types": "^5.20260823.1",
     "@modelcontextprotocol/client": "^2.6.0",
     "@types/node": "^22.0.0",
+    "esbuild": "0.28.2",
     "tsx": "^4.19.2",
     "typescript": "^5.7.2",
     "wrangler": "^4.131.0"

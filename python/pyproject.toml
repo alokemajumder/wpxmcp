@@ -1,0 +1,42 @@
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[project]
+name = "wpxmcp"
+# Kept in step with package.json by scripts/build-pypi.mjs.
+version = "2.1.4"
+description = "MCP server for managing self-hosted WordPress sites: content, SEO, security, profiling, plugins, themes, WP-CLI and SQL. Multi-site."
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.9"
+authors = [{ name = "wpxmcp contributors" }]
+keywords = ["mcp", "wordpress", "model-context-protocol", "wp-rest-api", "claude", "ai"]
+classifiers = [
+  "Development Status :: 5 - Production/Stable",
+  "Environment :: Console",
+  "Intended Audience :: Developers",
+  "Intended Audience :: System Administrators",
+  "Operating System :: OS Independent",
+  "Programming Language :: Python :: 3",
+  "Topic :: Internet :: WWW/HTTP :: Site Management",
+]
+
+[project.urls]
+Homepage = "https://wpxmcp.com"
+Documentation = "https://wpxmcp.com/guide"
+Repository = "https://github.com/alokemajumder/wpxmcp"
+Issues = "https://github.com/alokemajumder/wpxmcp/issues"
+Changelog = "https://github.com/alokemajumder/wpxmcp/blob/main/CHANGELOG.md"
+
+[project.scripts]
+wpxmcp = "wpxmcp.__main__:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/wpxmcp"]
+# server.mjs is generated (and git-ignored), so it has to be named explicitly.
+artifacts = ["src/wpxmcp/server.mjs"]
+
+[tool.hatch.build.targets.sdist]
+include = ["src/wpxmcp", "README.md", "LICENSE"]
+artifacts = ["src/wpxmcp/server.mjs"]

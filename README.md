@@ -144,6 +144,8 @@ The official adapter is complementary, not a rival: install it if you like, and 
 - Theme work happens in a **sandboxed copy**; publishing backs up the previous theme and keeps the theme's identity, so menus, widgets and Site Editor customisations stay attached.
 - Protected options, path traversal and stacked or blocking SQL are **refused twice** — in the MCP server and again in the plugin. Off-site and private-network fetches are refused at the server (host-pinned on Node; by hostname checks on Workers).
 - Credentials are **never sent over plain `http://`** to a public host, and `create_media` reads only files whose type is in its media map from disk — never dot-files, keys or the server's own config (set `WPX_UPLOAD_ROOTS` to pin it to specific folders).
+- A site marked `"writable": false` refuses every write but stays fully inspectable: read-only SQL, read-only WP-CLI, profiling and viewing admin screens all still work.
+- `profile_url` with `as_logged_in` only ever loads a **front-end page**. REST routes, wp-admin and URLs carrying a method override, an action or a nonce are refused, so a profiling token can never become an authenticated write.
 - Code snippets are created **disabled**; only a human with `edit_plugins` can switch one on, in wp-admin.
 - Sensitive actions are written to an audit log: **append-only** on a local server (in memory, or KV, on Workers), and a rolling log of the last 500 companion-plugin actions on the site.
 
@@ -193,6 +195,19 @@ claude mcp add wpxmcp -- node /absolute/path/to/wpxmcp/dist/index.js \
   -e "WORDPRESS_APP_PASSWORD=abcd EFGH ijkl MNOP qrst UVWX"
 ```
 
+### Or from PyPI, with nothing to clone
+
+```bash
+uvx wpxmcp --doctor        # or: pipx run wpxmcp --doctor
+```
+
+```bash
+claude mcp add wpxmcp -e WORDPRESS_URL=https://example.com -e WORDPRESS_USERNAME=admin \
+  -e "WORDPRESS_APP_PASSWORD=abcd EFGH ijkl MNOP qrst UVWX" -- uvx wpxmcp
+```
+
+The [PyPI package](https://pypi.org/project/wpxmcp/) is the same server bundled into one file behind a small launcher. It is still a Node.js program, so Node 22 or newer must be on your `PATH`.
+
 Create the Application Password under **Users → Profile → Application Passwords**. WordPress only offers them over **HTTPS**, and some hosts **strip the `Authorization` header** — `test_site` detects both. **[Auth guide →](docs/WORDPRESS_AUTH.md)**
 
 ---
@@ -209,6 +224,18 @@ wpxmcp is listed on **[Glama](https://glama.ai/mcp/servers/alokemajumder/wpxmcp)
 
 ---
 
+## Keep the tool list small
+
+Every session starts by sending the model the tool list: about 174 KB, roughly 43,000 tokens, for all 150 tools. If a deployment only publishes content, set `WPX_TOOLS` to the groups it needs and pay for a fraction of that:
+
+```
+WPX_TOOLS=content,taxonomy,media
+```
+
+That example sends about a quarter of the full list. The groups, and what each holds, are in the **[configuration reference →](docs/CONFIGURATION.md#exposing-fewer-tools)**
+
+---
+
 ## Do you need the companion plugin?
 
 **Not for most work.** 110 of the 150 tools run against a stock WordPress with nothing installed.
@@ -221,7 +248,7 @@ The other 40 do things **core WordPress has no API for**: reading the error log,
 
 | | |
 | --- | --- |
-| [Production runbook](docs/PRODUCTION.md) | Go-live sequence and checklist for a real site, all three install paths |
+| [Production runbook](docs/PRODUCTION.md) | Go-live sequence and checklist for a real site, all install paths |
 | [Tool reference](docs/TOOLS.md) | Every tool, generated from the code |
 | [Deploy to Cloudflare](docs/DEPLOY_CLOUDFLARE.md) | Secrets, custom domains, rotation, troubleshooting |
 | [WordPress auth](docs/WORDPRESS_AUTH.md) | Application Passwords, roles, HTTPS, header passthrough |
@@ -237,7 +264,9 @@ The other 40 do things **core WordPress has no API for**: reading the error log,
 
 **v2.1.4.** CI on Node 22, 24 and 26, PHP 7.4, 8.3 and 8.6, with the Worker build verified on every push.
 
-Every release is verified against a **live WordPress 7.2**, not only unit-tested: the full tool surface exercised over stdio and over HTTP, on both the 2026-07-28 and 2025-era protocols, with every guardrail confirmed to refuse — through the tools and against the plugin directly. Plugin and server are checked against the WordPress 7.2 source and field guide (PHP 7.4–8.6). The suites are in [`audit/`](audit/) and re-runnable against any throwaway WordPress.
+2.1.4 is a security and correctness release: its changes are covered by the unit suite (293 tests) and PHP lint on 7.4, 8.3 and 8.6; the live-WordPress run described below was last completed for 2.1.3.
+
+Releases are verified against a **live WordPress 7.2**, not only unit-tested: the full tool surface exercised over stdio and over HTTP, on both the 2026-07-28 and 2025-era protocols, with every guardrail confirmed to refuse — through the tools and against the plugin directly. Plugin and server are checked against the WordPress 7.2 source and field guide (PHP 7.4–8.6). The suites are in [`audit/`](audit/) and re-runnable against any throwaway WordPress.
 
 Issues and pull requests are read. Especially welcome: playbooks for plugins you know well, and adapters for more cache, backup and SEO plugins. If wpxmcp saves you time, **a star helps other people find it.**
 
@@ -247,6 +276,7 @@ Issues and pull requests are read. Especially welcome: playbooks for plugins you
 npm install && npm run build
 npm test            # unit tests, no network needed
 npm run cf:dev      # the Worker locally at :8787/mcp
+npm run pypi:build  # the PyPI package, into build/pypi (needs uv)
 ```
 
 Adding a tool is one `defineTool({...})` — it appears on both transports and in the generated tool reference automatically.
