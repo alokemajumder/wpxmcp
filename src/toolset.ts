@@ -20,6 +20,7 @@ import { profilerTools } from "./tools/profiler.js";
 import { themeDevTools } from "./tools/themedev.js";
 import { growthTools } from "./tools/growth.js";
 import { pluginControlTools } from "./tools/plugin-control.js";
+import { wooTools } from "./tools/woocommerce.js";
 
 export const VERSION = "2.1.4";
 
@@ -85,6 +86,7 @@ const TOOL_GROUPS: Record<string, (ctx: ToolContext) => Array<ToolSpec<any>>> = 
   themedev: themeDevTools,
   growth: growthTools,
   "plugin-control": pluginControlTools,
+  woo: wooTools,
 };
 
 /** Every group name, in registration order. */

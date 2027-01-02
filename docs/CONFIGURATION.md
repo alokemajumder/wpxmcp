@@ -25,6 +25,8 @@ The site list is resolved from the first source that yields anything:
   "username": "admin",             // WordPress username
   "appPassword": "abcd EFGH ...",  // Application Password; keep the spaces
   "bearerToken": "...",            // alternative: a JWT, or a proxy-injected token
+  "wooConsumerKey": "ck_...",      // optional: WooCommerce REST API key (paired with wooConsumerSecret)
+  "wooConsumerSecret": "cs_...",   // optional: WooCommerce REST API secret; sent via Basic Auth header
 
   "restPrefix": "/wp-json",        // "/?rest_route=" for sites without pretty permalinks
   "headers": { "CF-Access-Client-Id": "..." },  // merged into every request
@@ -36,14 +38,14 @@ The site list is resolved from the first source that yields anything:
 }
 ```
 
-`WPX_SITES` accepts an array, `{ "sites": [...] }`, or an object map keyed by id. snake_case spellings (`app_password`, `rest_prefix`, `allow_insecure_tls`, `allow_insecure_http`, `timeout_ms`, `bearer_token`, `helper_namespace`) are accepted too.
+`WPX_SITES` accepts an array, `{ "sites": [...] }`, or an object map keyed by id. snake_case spellings (`app_password`, `woo_consumer_key`, `woo_consumer_secret`, `rest_prefix`, `allow_insecure_tls`, `allow_insecure_http`, `timeout_ms`, `bearer_token`, `helper_namespace`) are accepted too.
 
 Configuration is validated when it loads, and a mistake stops the server with a message naming the site and the field:
 
 - `writable` and `allowInsecureTLS` must be booleans. The strings `"true"`/`"false"` (and `1`/`0`, `yes`/`no`, `on`/`off`) are read as such; anything else is an error, so `"writable": "false"` can never silently leave a site writable.
 - `timeoutMs` must be a positive number.
 - **`http://` with credentials is refused** unless the host is local or private (`localhost`, `127.0.0.1`, `10.x`, `192.168.x`, `.test`, `.local` and similar) or the site sets `allowInsecureHttp: true`. An Application Password sent over plain HTTP can be read by anything on the path.
-- `username`, `appPassword`, `bearerToken`, `restPrefix`, `helperNamespace` and `headers` are type-checked; a secret with a trailing newline is trimmed, and one with a line break inside it is rejected without being echoed.
+- `username`, `appPassword`, `bearerToken`, `wooConsumerKey`, `wooConsumerSecret`, `restPrefix`, `helperNamespace` and `headers` are type-checked; `wooConsumerKey` and `wooConsumerSecret` must be set together (or both omitted to use WordPress credentials); a secret with a trailing newline is trimmed, and one with a line break inside it is rejected without being echoed.
 - Duplicate site ids, and a `WPX_DEFAULT_SITE` that names no configured site, are errors.
 - A JSON parse error reports only the position, never the text around it, because that text may be a password.
 
@@ -56,14 +58,14 @@ Configuration is validated when it loads, and a mistake stops the server with a 
 | `WPX_SITES` | Inline JSON site list |
 | `WPX_SITES_FILE` | Path to a JSON site list (not available on Workers, which have no filesystem) |
 | `WPX_DEFAULT_SITE` | Which `site_id` is assumed when omitted. `WORDPRESS_DEFAULT_SITE` is accepted as an alias. Defaults to the first site |
-| `WORDPRESS_URL` / `WORDPRESS_USERNAME` / `WORDPRESS_APP_PASSWORD` | Single-site shorthand. Optional companions: `WORDPRESS_SITE_ID`, `WORDPRESS_SITE_NAME`, `WORDPRESS_TOKEN` (bearer token), `WORDPRESS_REST_PREFIX`, `WORDPRESS_ALLOW_INSECURE_TLS`, `WORDPRESS_ALLOW_INSECURE_HTTP`, `WORDPRESS_READONLY`. `WP_URL`, `WP_USERNAME`, `WP_APP_PASSWORD` and `WORDPRESS_PASSWORD` are accepted as aliases |
-| `WP_SITE_<ID>_URL` / `_USERNAME` / `_APP_PASSWORD` / `_NAME` / `_TOKEN` / `_REST_PREFIX` / `_READONLY` / `_ALLOW_INSECURE_TLS` / `_ALLOW_INSECURE_HTTP` | One site per group. `_PASSWORD` is an alias of `_APP_PASSWORD`; the last three take any boolean spelling (`true`/`false`, `1`/`0`, `yes`/`no`, `on`/`off`) and anything else is an error |
+| `WORDPRESS_URL` / `WORDPRESS_USERNAME` / `WORDPRESS_APP_PASSWORD` | Single-site shorthand. Optional companions: `WORDPRESS_SITE_ID`, `WORDPRESS_SITE_NAME`, `WORDPRESS_TOKEN` (bearer token), `WOO_CONSUMER_KEY`, `WOO_CONSUMER_SECRET`, `WORDPRESS_REST_PREFIX`, `WORDPRESS_ALLOW_INSECURE_TLS`, `WORDPRESS_ALLOW_INSECURE_HTTP`, `WORDPRESS_READONLY`. `WP_URL`, `WP_USERNAME`, `WP_APP_PASSWORD` and `WORDPRESS_PASSWORD` are accepted as aliases |
+| `WP_SITE_<ID>_URL` / `_USERNAME` / `_APP_PASSWORD` / `_NAME` / `_TOKEN` / `_WOO_CONSUMER_KEY` / `_WOO_CONSUMER_SECRET` / `_REST_PREFIX` / `_READONLY` / `_ALLOW_INSECURE_TLS` / `_ALLOW_INSECURE_HTTP` | One site per group. `_PASSWORD` is an alias of `_APP_PASSWORD`; the last three take any boolean spelling (`true`/`false`, `1`/`0`, `yes`/`no`, `on`/`off`) and anything else is an error |
 | `WPX_HOME` | Where the audit log, the confirmation-token key and saved skills live. Default `~/.wpxmcp` |
 | `WPX_AUDIT` | **Local:** set to `off` to disable local audit logging. **Workers:** the name of the optional KV binding for a durable audit trail |
 | `UNSPLASH_ACCESS_KEY` / `PEXELS_API_KEY` | Stock photo search |
 | `WPX_ALLOW_PRIVATE_URLS` | Set to `true` to let `create_media` (downloads by `url`) and `check_links` (external links) reach private, loopback and local-network addresses. Off by default, because those fetches run with the server's own network access. The configured WordPress host is always allowed |
 | `WPX_UPLOAD_ROOTS` | **Local only.** Directories `create_media` may read `file_path` from, separated by `:` (`;` on Windows). Unset, any media file outside hidden directories and `WPX_HOME` can be read |
-| `WPX_TOOLS` | Comma-separated list of tool groups to expose, e.g. `content,taxonomy,media`. Unset means all 150 tools. See [Exposing fewer tools](#exposing-fewer-tools) |
+| `WPX_TOOLS` | Comma-separated list of tool groups to expose, e.g. `content,taxonomy,media`. Unset means all 159 tools. See [Exposing fewer tools](#exposing-fewer-tools) |
 | `WPX_AUTH_TOKEN` | **Workers only** — the bearer token clients must present. At least 32 characters; a shorter one is refused with `503` |
 | `WPX_ALLOWED_ORIGINS` | **Workers only** — comma-separated CORS origins, or `*` |
 
@@ -71,7 +73,7 @@ Configuration is validated when it loads, and a mistake stops the server with a 
 
 ## Exposing fewer tools
 
-Every session starts by sending the model the full tool list. With all 150 tools that is about 174 KB, roughly 43,000 tokens, before the first question is asked. If a deployment only publishes content, most of that is paid for nothing.
+Every session starts by sending the model the full tool list. With all 159 tools that is about 184 KB, roughly 46,000 tokens, before the first question is asked. If a deployment only publishes content, most of that is paid for nothing.
 
 `WPX_TOOLS` narrows the server to the groups you name:
 
@@ -100,6 +102,7 @@ WPX_TOOLS=content,taxonomy,media
 | `themedev` | 7 | theme.json validation, accessibility, style variations |
 | `growth` | 8 | SEO meta, link checks, inventory, fleet report |
 | `plugin-control` | 7 | Plugin settings and wp-admin screens |
+| `woo` | 9 | WooCommerce orders, products, coupons, customers and reports |
 
 A content-only server (`content,taxonomy,media`) sends about a quarter of the full list. Names are case-insensitive; an unknown name is logged and ignored instead of stopping the server. When groups are hidden, the server instructions tell the model which ones, so it reports a missing tool instead of working around it.
 

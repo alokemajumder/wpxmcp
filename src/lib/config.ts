@@ -30,6 +30,10 @@ export interface SiteConfig {
   appPassword?: string;
   /** Alternative: a bearer token (JWT plugins, or a reverse proxy that injects auth). */
   bearerToken?: string;
+  /** Optional WooCommerce REST API consumer key (ck_...) for hosts requiring Woo API keys on /wc/v3. */
+  wooConsumerKey?: string;
+  /** Optional WooCommerce REST API consumer secret (cs_...), paired with wooConsumerKey. */
+  wooConsumerSecret?: string;
   /** REST route prefix. Defaults to /wp-json. Use ?rest_route= style for sites without pretty permalinks. */
   restPrefix?: string;
   /** Extra headers merged into every request (e.g. Cloudflare Access, basic-auth staging gates). */
@@ -164,11 +168,27 @@ function coerceSite(raw: any, fallbackId: string): SiteConfig {
   if (appPassword && /[\r\n\0]/.test(appPassword)) {
     throw new Error(`Site "${id}" has an appPassword containing a line break or control character.`);
   }
+  const wooConsumerKey = optionalString(raw.wooConsumerKey ?? raw.woo_consumer_key, "wooConsumerKey", id)?.trim();
+  const wooConsumerSecret = optionalString(raw.wooConsumerSecret ?? raw.woo_consumer_secret, "wooConsumerSecret", id)?.trim();
+  if ((wooConsumerKey && !wooConsumerSecret) || (!wooConsumerKey && wooConsumerSecret)) {
+    throw new Error(`Site "${id}" must set both wooConsumerKey and wooConsumerSecret together, or omit both to use WordPress credentials.`);
+  }
+  if (wooConsumerKey && /[\r\n\0:]/.test(wooConsumerKey)) {
+    throw new Error(`Site "${id}" has a wooConsumerKey containing a colon, line break or control character, which HTTP Basic authentication cannot carry.`);
+  }
+  if (wooConsumerSecret && /[\r\n\0]/.test(wooConsumerSecret)) {
+    throw new Error(`Site "${id}" has a wooConsumerSecret containing a line break or control character.`);
+  }
   const headers = coerceHeaders(raw.headers, id);
 
   const allowInsecureHttp = parseBool(raw.allowInsecureHttp ?? raw.allow_insecure_http, false, "allowInsecureHttp", id);
   const parsedUrl = new URL(normalized);
-  const sendsSecrets = Boolean(bearerToken || (username && appPassword) || (headers && Object.keys(headers).length));
+  const sendsSecrets = Boolean(
+    bearerToken ||
+    (username && appPassword) ||
+    (wooConsumerKey && wooConsumerSecret) ||
+    (headers && Object.keys(headers).length)
+  );
   if (parsedUrl.protocol === "http:" && sendsSecrets && !allowInsecureHttp && !isPrivateHost(parsedUrl.hostname)) {
     throw new Error(
       `Site "${id}" uses http://, so its credentials would cross the network unencrypted and anyone on the path could take over the site. Use the https:// address. If this really is a trusted private network, set allowInsecureHttp: true on the site.`
@@ -187,6 +207,8 @@ function coerceSite(raw: any, fallbackId: string): SiteConfig {
     username,
     appPassword,
     bearerToken,
+    wooConsumerKey,
+    wooConsumerSecret,
     restPrefix,
     headers,
     allowInsecureHttp,
@@ -317,6 +339,8 @@ function fromIndexedEnv(env: NodeJS.ProcessEnv) {
         username: env[p + "USERNAME"],
         appPassword: env[p + "APP_PASSWORD"] ?? env[p + "PASSWORD"],
         bearerToken: env[p + "TOKEN"],
+        wooConsumerKey: env[p + "WOO_CONSUMER_KEY"],
+        wooConsumerSecret: env[p + "WOO_CONSUMER_SECRET"],
         restPrefix: env[p + "REST_PREFIX"],
         allowInsecureTLS: env[p + "ALLOW_INSECURE_TLS"],
         allowInsecureHttp: env[p + "ALLOW_INSECURE_HTTP"],
@@ -343,6 +367,8 @@ function fromSingleEnv(env: NodeJS.ProcessEnv) {
           username: env.WORDPRESS_USERNAME ?? env.WP_USERNAME,
           appPassword: env.WORDPRESS_APP_PASSWORD ?? env.WP_APP_PASSWORD ?? env.WORDPRESS_PASSWORD,
           bearerToken: env.WORDPRESS_TOKEN,
+          wooConsumerKey: env.WOO_CONSUMER_KEY,
+          wooConsumerSecret: env.WOO_CONSUMER_SECRET,
           restPrefix: env.WORDPRESS_REST_PREFIX,
           allowInsecureTLS: env.WORDPRESS_ALLOW_INSECURE_TLS,
           allowInsecureHttp: env.WORDPRESS_ALLOW_INSECURE_HTTP,

@@ -30,6 +30,7 @@ const GROUPS = [
   ["Comments", "tools/comments.js", "commentTools"],
   ["Plugins", "tools/plugins.js", "pluginTools"],
   ["Operating installed plugins", "tools/plugin-control.js", "pluginControlTools", "Settings, admin screens and forms of any installed plugin, operated the way an administrator would in wp-admin."],
+  ["WooCommerce", "tools/woocommerce.js", "wooTools", "Orders, products, coupons, customers and reports via /wc/v3 (refunds and payments are refused)."],
   ["Themes", "tools/themes.js", "themeTools"],
   ["Theme development", "tools/themedev.js", "themeDevTools"],
   ["Appearance", "tools/appearance.js", "appearanceTools"],
