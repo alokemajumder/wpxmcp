@@ -35,7 +35,7 @@ export interface WPResponse<T = any> {
 const USER_AGENT = "wpxmcp/2.1 (+https://github.com/alokemajumder/wpxmcp)";
 
 /** UTF-8 safe base64 encode that works on both Node and Workers. */
-function encodeBase64(input: string): string {
+export function encodeBase64(input: string): string {
   const bytes = new TextEncoder().encode(input);
   let binary = "";
   for (const byte of bytes) binary += String.fromCharCode(byte);

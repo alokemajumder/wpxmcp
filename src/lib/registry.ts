@@ -56,6 +56,7 @@ export class SiteRegistry {
       url: site.url,
       username: site.username ?? null,
       auth: site.bearerToken ? "bearer token" : site.username && site.appPassword ? "application password" : "none (anonymous, read-only)",
+      woo_api_keys: Boolean(site.wooConsumerKey && site.wooConsumerSecret),
       rest_prefix: site.restPrefix,
       writable: site.writable !== false,
       allow_insecure_tls: Boolean(site.allowInsecureTLS),
